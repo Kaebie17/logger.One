@@ -368,6 +368,8 @@ function fillShapeColor(object,bool=false){
         volumes = Object.values(object).map(arr => arr[arr.findIndex(e => e[0] === "vol")][1]);
     }
     const movers = Object.values(object).map(arr => arr[0][1]);
+    // A vol stored as text would make this sum join digits instead of adding.
+    volumes = volumes.map(v => parseFloat(v) || 0);
     const totalVol = volumes.reduce((a,b)=> a+b,0);
     const targetsMap = new Map();
     combinedTargetsArr.forEach(e => {if(e==="traps"||e==="rhomboids"){e="traps/rhomboids"} ; targetsMap.set(e.replace("-",""),0)});

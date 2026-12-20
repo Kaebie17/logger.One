@@ -1033,7 +1033,10 @@ function computeWorkoutMuscleVolumePercents(workoutExercises){
     };
     const entries = Object.values(workoutExercises);
     const movers = entries.map(arr => arr[0][1]);
-    const volumes = entries.map(arr => arr[arr.findIndex(e => e[0] === "vol")][1]);
+    // parseFloat: a vol stored as text ("1500") made this sum join digits
+    // ("0" + "1500" + "900"...) into one huge number, so every muscle's
+    // share rounded to ~0% and the whole workout landed on tier 1.
+    const volumes = entries.map(arr => parseFloat(arr.find(e => e[0] === "vol")?.[1]) || 0);
     const totalVol = volumes.reduce((a, b) => a + b, 0);
     if (!totalVol) return percents;
     movers.forEach(([primary, secondary, tertiary, quaternary, quinary], i) => {
@@ -1092,6 +1095,42 @@ async function applyWorkoutToMuscleSoreness(workoutExercises, endedAt = Date.now
         changed = true;
     });
     if (changed) await window.LoggerDB.saveMuscleSoreness(data);
+}
+
+// Rebuilds the stored soreness from the workout log (settings.html's
+// Recalculate Soreness): replays every workout that ended on or after
+// fromMs, oldest first, through the same stacking/decay rules
+// applyWorkoutToMuscleSoreness uses at save time -- each stamped at its own
+// end time. Starting further back than 72h matters, since workouts stack on
+// whatever hasn't faded yet, so a run of sessions can carry a muscle's
+// soreness well past one workout's own fade time. The rebuilt result
+// replaces the stored soreness entirely, clearing manual +/- adjustments.
+// Returns how many workouts were replayed.
+async function rebuildMuscleSorenessFromLog(fromMs = -Infinity, now = Date.now()){
+    const endOf = (entry) => {
+        const start = parseLocaleDateTime(entry.workoutDate, entry.workoutStartTime).getTime();
+        let end = parseLocaleDateTime(entry.workoutDate, entry.workoutEndTime).getTime();
+        if (!Number.isFinite(end)) end = start;
+        if (Number.isFinite(start) && end < start) end += 24 * 3600000; // ended past midnight
+        return Math.min(end, now);
+    };
+    const recent = (window.workoutLogData || [])
+        .map(([, entry]) => [entry, endOf(entry)])
+        .filter(([entry, end]) => entry?.workoutExercises && Number.isFinite(end) && end >= fromMs)
+        .sort((a, b) => a[1] - b[1]);
+    const rebuilt = {};
+    recent.forEach(([entry, endedAt]) => {
+        computeWorkoutMuscleVolumePercents(entry.workoutExercises).forEach((pct, muscle) => {
+            const contribution = tierForVol(pct);
+            if (contribution <= 0) return;
+            const current = decayedTier(rebuilt[muscle], endedAt, muscle);
+            rebuilt[muscle] = { tier: Math.min(TIER_COLORS.length, current + contribution), lastUpdated: endedAt };
+        });
+    });
+    // Replaces the store outright -- manual +/- adjustments are cleared, so
+    // the result is purely what the logged workouts give.
+    await window.LoggerDB.saveMuscleSoreness(rebuilt);
+    return recent.length;
 }
 
 // ---- IndexedDB-backed workout log + templates ----

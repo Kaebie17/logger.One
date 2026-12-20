@@ -84,6 +84,19 @@
              file. -->
         <button type="button" id="fullbackupdata">Backup All Data</button>
         <button type="button" id="fullrestoredata">Restore All Data</button>
+        <!-- Replays logged workouts through the soreness rules to rebuild the
+             stored muscle soreness (settings.js / functions.js's
+             rebuildMuscleSorenessFromLog). Options shown on tap. -->
+        <button type="button" id="recalcsorenessbtn">Recalculate Soreness</button>
+        <div id="recalcsoreness" hidden>
+            <select id="recalcrange">
+                <option value="all">All data</option>
+                <option value="month" selected>Last month</option>
+                <option value="custom">From date…</option>
+            </select>
+            <input type="date" id="recalcfrom" hidden>
+            <button type="button" id="recalcrun">Recalculate</button>
+        </div>
     </dialog>
     <dialog id="addmeasurements" style="top:20vh">
         <table id="measurementstable">

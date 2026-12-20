@@ -338,6 +338,27 @@ function openDataManagementDialog(e){
 }
 dataManagementDialog.querySelector(".modal-close").addEventListener("click", () => dataManagementDialog.close());
 
+// Recalculate Soreness: rebuilds the stored muscle soreness by replaying
+// logged workouts from the chosen start (functions.js's
+// rebuildMuscleSorenessFromLog). The range options stay hidden until tapped.
+const recalcSection = document.getElementById("recalcsoreness");
+const recalcRange = document.getElementById("recalcrange");
+const recalcFrom = document.getElementById("recalcfrom");
+document.getElementById("recalcsorenessbtn").addEventListener("click", () => { recalcSection.hidden = !recalcSection.hidden; });
+recalcRange.addEventListener("change", () => { recalcFrom.hidden = recalcRange.value !== "custom"; });
+document.getElementById("recalcrun").addEventListener("click", async () => {
+  const now = Date.now();
+  let fromMs = -Infinity;
+  if (recalcRange.value === "month") fromMs = now - 30 * 24 * 3600000;
+  if (recalcRange.value === "custom"){
+    if (!recalcFrom.value){ alert("Pick a start date first."); return; }
+    const [y, m, d] = recalcFrom.value.split("-").map(Number);
+    fromMs = new Date(y, m - 1, d).getTime(); // local midnight, not UTC
+  }
+  const replayed = await rebuildMuscleSorenessFromLog(fromMs, now);
+  alert(replayed ? `Soreness recalculated from ${replayed} workout${replayed === 1 ? "" : "s"}.` : "No workouts in that range -- nothing to recalculate.");
+});
+
 // --- AI-generated exercises ------------------------------------------
 // ensureAIConfig/generateExercisesWithAI (functions.js) do the actual
 // config-collection and network call; this just drives the two-step UI

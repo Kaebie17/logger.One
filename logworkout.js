@@ -374,7 +374,7 @@ function presentStats(){
     snapshotdata = Object.values(snapshotdata).flat().filter(([k,v])=> k==="setCount"||k==="repCount"||k==="vol");
     let sets = snapshotdata.filter(([k,v])=>k==="setCount").reduce(([k1,v1],[k2,v2])=> ["",v1+v2])[1] ;
     let reps = snapshotdata.filter(([k,v])=>k==="repCount").reduce(([k1,v1],[k2,v2])=> ["",v1+v2])[1] ;
-    let volume = snapshotdata.filter(([k,v])=>k==="vol").reduce(([k1,v1],[k2,v2])=> ["",v1+v2])[1] ;
+    let volume = snapshotdata.filter(([k,v])=>k==="vol").reduce(([k1,v1],[k2,v2])=> ["",(parseFloat(v1)||0)+(parseFloat(v2)||0)])[1] ;
     volume = volume > 1000 ? fmtNum(volume/1000)+"K" : fmtNum(volume);
     
     const div = document.createElement("div");
