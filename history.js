@@ -41,7 +41,9 @@ const historyElem = document.getElementById("history");
 const logItem = document.createElement("custom-option-element");
 const coverItem = document.createElement("span");
 const redirectHome = document.querySelector("#header > h1");
-const pastWorkouts = (window.workoutLogData||[]).sort(([k1,v1],[k2,v2])=> parseWorkoutKey(k1) - parseWorkoutKey(k2));
+// Newest first. Sorts a copy -- .sort() on window.workoutLogData itself
+// would reorder the shared array every other script reads too.
+const pastWorkouts = [...(window.workoutLogData||[])].sort(([k1,v1],[k2,v2])=> parseWorkoutKey(k2) - parseWorkoutKey(k1));
 let numOfWorkouts = pastWorkouts.length; 
 // historyElem.style.gridTemplateRows = `repeat(${numOfWorkouts})`
 
@@ -66,7 +68,10 @@ function addContent(i){
   const cloneCover = coverItem.cloneNode(true); 
   const imgSlot = clone.shadowRoot.querySelector("slot[name='right']").firstElementChild;
   clone.inserthtml = `<fieldset><p>${targets}</p><legend>${name}</legend></fieldset><fieldset><p>${fatigueValue}</p><legend>Fatigue</legend></fieldset><fieldset><p>${intensityValue}</p><legend>Intensity</legend></fieldset><fieldset><p>${sets}</p><legend>Sets</legend></fieldset><fieldset><p>${reps}</p><legend>Reps</legend></fieldset><fieldset><p>${max}</p><legend>Max</legend></fieldset><fieldset><p>${vol}</p><legend>Volume</legend></fieldset>`;
-  historyElem.firstElementChild.before(clone,cloneCover);
+  // Appended in sorted order, so DOM order matches the grid rows below --
+  // was inserted before the first child, i.e. DOM order reversed, which
+  // only displayed correctly as long as the gridArea rows took effect.
+  historyElem.append(clone,cloneCover);
   clone.style.gridArea = `${i+1}/1/${i+2}/1`;
   cloneCover.style.gridArea = `${i+1}/1/${i+2}/1`;
   cloneCover.className = "date-area";

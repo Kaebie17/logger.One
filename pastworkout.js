@@ -287,42 +287,24 @@ function displayDetails(n,el,outerEl,inputArray){
     for (const i of indices){
         let clone = outerEl.cloneNode(true);
         clone.id = i;
-        // "superset{i}" (exercises.js's hidden pairing field, saved on
-        // every set whether paired or not) isn't in propNames and has no
-        // display column -- findIndex returning -1 for it used to sort
-        // it to the very front, ahead of setnum, which shifted every
-        // other field here one column to the right (reps showing under
-        // "Sets", weight under "Reps", and so on). Excluded outright.
-        sortedArr = copyArr.filter(([key,v])=> (key.includes(i) || key.includes("Multiple")) && !key.startsWith("superset")).sort((a,b) => {let i = propNames.findIndex(e => a[0].includes(e)) ; let j = propNames.findIndex(e => b[0].includes(e)); return i-j} );
-        // Same classification as exercises.js's live editor (functions.js's
-        // classifySetType, read from THIS set's own rest+rir) -- colors the
-        // set-number cell the same way it showed while logging. Skipped for
-        // isometric exercises, same as the live editor -- Effort's 2/4/6
-        // values live in this same "rir" key but aren't a real RIR.
-        const isIso = exerciseDB()[targetExercise]?.type === "isometric";
-        const restVal = sortedArr.find(([k])=>k.startsWith("rest"))?.[1];
-        const rirVal = sortedArr.find(([k])=>k.startsWith("rir"))?.[1];
-        // Superset has no rest/rir signature of its own -- classifySetType
-        // can never return it. Read straight from the hidden field
-        // instead (excluded from sortedArr above, so looked up in the
-        // full copyArr directly); a non-empty value means this set is
-        // paired, on EITHER side of the pairing, same as the live editor.
-        const supersetVal = copyArr.find(([k])=>k===`superset${i}`)?.[1];
-        const rowType = isIso ? null : (supersetVal ? "superset" : classifySetType(restVal, rirVal));
-        const rowIsWarmup = !isIso && isWarmupSet(rirVal);
+        // Only this set's own displayed fields (propNames) plus the two
+        // multipliers. Anything else saved per set (settype{i}) has no column
+        // of its own -- a key propNames doesn't know sorts to the front
+        // (findIndex -1) and shifts every column one to the right. Exact
+        // index match too: key.includes(1) also matched "reps10".
+        sortedArr = copyArr.filter(([key,v])=> (key.match(/\d+$/)?.[0] === String(i) && propNames.some(p => key.startsWith(p))) || key.includes("Multiple")).sort((a,b) => {let i = propNames.findIndex(e => a[0].includes(e)) ; let j = propNames.findIndex(e => b[0].includes(e)); return i-j} );
+        // Drop sets and rest-pause sets are marked on the set number (a
+        // warmup already shows as "W", and a rest-pause shares the number
+        // of the set it continues).
+        const setType = copyArr.find(([k])=>k===`settype${i}`)?.[1];
+        const typeSuffix = setType === "drop" ? " D" : setType === "restpause" ? " RP" : "";
         sortedArr.forEach((arr,k) => {
-            let val = arr[1];
+            let val = String(arr[1]);
             let cloneOutput = el.cloneNode(true);
             cloneOutput.id = arr[0];
             if (k!==0){cloneOutput.addEventListener("touchend",handleEditData)}
             val = val.includes("Min")? val.replace("Min","") : val.includes("TUT") ? "-" : val;
-            cloneOutput.value = val;
-            if (k===0){
-                cloneOutput.classList.toggle("dropset-cell", rowType === "dropset");
-                cloneOutput.classList.toggle("restpause-cell", rowType === "restpause");
-                cloneOutput.classList.toggle("warmup-cell", rowIsWarmup);
-                cloneOutput.classList.toggle("superset-cell", rowType === "superset");
-            }
+            cloneOutput.value = k===0 ? val + typeSuffix : val;
             clone.append(cloneOutput)
         })
         logDetails.append(clone);
@@ -338,7 +320,8 @@ function fillSummary(dataArray,exercise){
     // (everything else) -- converts a "Sec" value back to its minute
     // equivalent so it isn't averaged directly against a "Min" one from
     // the same exercise.
-    const restVals = dataArray.filter(([k,v])=> k.includes("rest")).map(([k,v])=> v.includes("Sec") ? parseFloat(v)/60 : parseFloat(v.replace("Min","")));
+    // Blank (the last set's rest, which is disabled) is left out.
+    const restVals = dataArray.filter(([k,v])=> /^rest\d+$/.test(k) && v !== "").map(([k,v])=> v === "-" ? 0 : v.includes("Sec") ? parseFloat(v)/60 : parseFloat(v.replace("Min",""))).filter(Number.isFinite);
     summaryArea[0].children[0].children[0].textContent = restVals.length ? restVals.reduce((a,b)=>(a+b)/2) : "-";
     const weightVals = dataArray.filter(([k,v])=> k.includes("weight")).map(([k,v])=>parseFloat(v));
     summaryArea[0].children[1].children[0].textContent = weightVals.length ? Math.max(...weightVals) : "-";

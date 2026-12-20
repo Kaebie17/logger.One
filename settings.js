@@ -168,6 +168,15 @@ const readFile = (file) => {
         // is exactly what a CSV edited/saved outside Windows, or normalized
         // by git, ends up with. Splitting on either handles both.
         const result = decoder.decode(contents).split(/\r\n|\n/).filter(f => f).map(e => e.replaceAll(/[\"]/g,"").split(","))
+        // Every other workout key/workoutDate is toLocaleDateString() output,
+        // and parseLocaleDate reads them back in THIS device's day/month
+        // order. The CSV's own dates were stored verbatim, so a month/day
+        // file imported on a day/month device sorted and displayed as the
+        // wrong dates (6/15/2026 -> "month 15" -> March 2027). Converted to
+        // the device's format here instead, so imported keys look exactly
+        // like logged ones.
+        const csvDateOrder = detectCsvDateOrder(result.slice(1).map(r => r[0]));
+        result.slice(1).forEach(r => r[0] = csvDateToLocale(r[0], csvDateOrder));
         const keys = result.map(ar => ar[0]+ " " +ar[2]).flatMap((el,i,arr) => i===0? [] : arr[i-1]!==arr[i] ? arr[i] : []);
         // key is "date time meridiem" (e.g. "8/24/2026 06:00:00 AM") -- the
         // time itself already contains a space before AM/PM, so splitting on
@@ -176,8 +185,10 @@ const readFile = (file) => {
         // any row (the row's own time field always includes AM/PM), so every
         // import silently produced zero rows. Splitting on just the first
         // space keeps "06:00:00 AM" whole.
-        const keyValPair = keys.map(key => {let sp = key.indexOf(" "); let dt = key.slice(0,sp); let tm = key.slice(sp+1); return [key,result.filter(f => f.includes(dt)&&f.includes(tm))]});
-        const exercises = keys.map(key => {let sp = key.indexOf(" "); let dt = key.slice(0,sp); let tm = key.slice(sp+1); let res = []; result.filter(f => f.includes(dt)&&f.includes(tm)).map(e => res.includes(e[7])?"":res.push(e[7])); return res})
+        // Exact date/start-time column match -- f.includes(dt) on the whole
+        // row also matched "11/6/2026" rows when looking for "1/6/2026".
+        const keyValPair = keys.map(key => {let sp = key.indexOf(" "); let dt = key.slice(0,sp); let tm = key.slice(sp+1); return [key,result.filter(f => f[0]===dt&&f[2]===tm)]});
+        const exercises = keys.map(key => {let sp = key.indexOf(" "); let dt = key.slice(0,sp); let tm = key.slice(sp+1); let res = []; result.filter(f => f[0]===dt&&f[2]===tm).map(e => res.includes(e[7])?"":res.push(e[7])); return res})
         const exerciseDBLocal = exerciseDB();
         const targets = exercises.map(aoa => {let res = {}; aoa.forEach(exer => res[exer] = exerciseDBLocal[exer]["movers"]); return res});
         const exerciseDetails = keyValPair.map(([k,v],i) => {
@@ -196,10 +207,29 @@ const readFile = (file) => {
         let existingWorkoutLog = window.workoutLogData||[];
         let existingEntryKeys = existingWorkoutLog.map(arr=>arr[0]);
         let newEntries = workoutLog.filter(([k,v]) => !existingEntryKeys.includes(k))
-        workoutLog = existingWorkoutLog.concat(newEntries).sort(([k1,v1],[k2,v2])=>new Date(k1)-new Date(k2));
+        workoutLog = existingWorkoutLog.concat(newEntries).sort(([k1,v1],[k2,v2])=>parseWorkoutKey(k1)-parseWorkoutKey(k2));
         await window.LoggerDB.saveWorkoutLog(workoutLog);
     } 
     fileReader.readAsArrayBuffer(file[0]); 
+}
+
+// Day/month order of a CSV's date column, from the file itself: any first
+// number above 12 means day-first, any second number above 12 means
+// month-first. A file where every date is ambiguous (all days <= 12) falls
+// back to the device's own order -- same assumption parseLocaleDate makes.
+function detectCsvDateOrder(dateStrs){
+    for (const str of dateStrs){
+        const [a, b] = String(str).split(/\D+/).filter(n => n).map(Number);
+        if (a > 12) return ["day","month","year"];
+        if (b > 12) return ["month","day","year"];
+    }
+    return DATE_PART_ORDER;
+}
+function csvDateToLocale(str, order){
+    const nums = String(str).split(/\D+/).filter(n => n).map(Number);
+    const parts = Object.fromEntries(order.map((type,i) => [type, nums[i]]));
+    const d = new Date(parts.year, parts.month-1, parts.day);
+    return isNaN(d) ? str : d.toLocaleDateString();
 }
 
 const handleImport = (e) => {
@@ -242,12 +272,29 @@ const handleFullRestore = (e) => {
         let backup;
         try { backup = JSON.parse(await file.files[0].text()); }
         catch (err) { alert("That file isn't valid JSON -- nothing was restored."); return; }
-        if (!confirm("This replaces ALL current app data (workouts, templates, soreness, custom exercises, settings) with what's in this backup file. This cannot be undone. Continue?")) return;
+        if (!confirm("This replaces ALL current app data (workouts, templates, soreness, custom exercises, settings, measurements, profile images) with what's in this backup file. This cannot be undone. Continue?")) return;
         if (backup.workoutLogData) await window.LoggerDB.saveWorkoutLog(backup.workoutLogData);
         if (backup.templatesData) await window.LoggerDB.saveTemplates(backup.templatesData);
         if (backup.muscleSorenessData) await window.LoggerDB.saveMuscleSoreness(backup.muscleSorenessData);
         if (backup.customExercisesData) await window.LoggerDB.saveCustomExercises(backup.customExercisesData);
         if (backup.savedSettings) localStorage.savedSettings = JSON.stringify(backup.savedSettings);
+        // Version 2+ only -- a version 1 file never had these, so it leaves
+        // the device's current measurements/images/AI config untouched
+        // rather than wiping them.
+        if (backup.localData){
+            // Full replace: a key absent from the backup (e.g. no back head
+            // image at backup time) is removed, not left over from before.
+            BACKUP_LOCAL_KEYS.forEach(k => {
+                if (backup.localData[k] !== undefined) localStorage[k] = backup.localData[k];
+                else delete localStorage[k];
+            });
+        }
+        if (backup.aiConfig){
+            // The backup never carries an apiKey (see handleFullBackup) --
+            // keep this device's own key, if it has one.
+            const {apiKey} = JSON.parse(localStorage.aiConfig || "{}");
+            localStorage.aiConfig = JSON.stringify(apiKey ? {...backup.aiConfig, apiKey} : backup.aiConfig);
+        }
         alert("Restore complete. Reloading...");
         location.reload();
     });

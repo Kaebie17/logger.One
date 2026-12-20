@@ -438,10 +438,9 @@ function baseTempoForExercise(exerciseKey){
     return TUT_TEMPO_MEDIUM;
 }
 const TUT_LOADCOEF = 0.3, TUT_GRIND_MULTIPLIER = 3;
-// allGrinding -- a rest-pause set (classifySetType below): a sub-15s rest
-// AND an own RIR of "-" means this is a post-failure extension of the
-// SAME effort, not a fresh set, so EVERY rep in it counts as grinding,
-// not just the last 1-2.
+// allGrinding -- a rest-pause set (settype "restpause", see SET_TYPES
+// below) is a post-failure extension of the SAME effort, not a fresh set,
+// so EVERY rep in it counts as grinding, not just the last 1-2.
 function suggestTUTSeconds(reps, rir, weight, referenceWeight, exerciseKey, allGrinding=false){
     const pctRef = referenceWeight > 0 ? weight/referenceWeight : 0;
     const baseTempo = baseTempoForExercise(exerciseKey) * (1 + TUT_LOADCOEF*pctRef);
@@ -449,42 +448,97 @@ function suggestTUTSeconds(reps, rir, weight, referenceWeight, exerciseKey, allG
     const grindingExtra = grindingReps * baseTempo * (TUT_GRIND_MULTIPLIER - 1);
     return Math.round(reps*baseTempo + grindingExtra);
 }
-// Self-contained -- a set is classified from its OWN rest and RIR values
-// only, never a neighboring set's. "-" (zero rest) on this set = drop
-// set: weight dropped, no recovery before continuing. A short 1-14
-// second rest on this set AND this set's own RIR being "-" (failure) =
-// rest-pause: a genuine post-failure extension of the same effort, not a
-// fresh set. Anything else = a normal, independent set. Shared by
-// exercises.js (the live editor) and pastworkout.js (history), so both
-// color the same set the same way.
-function classifySetType(restValue, rirValue){
-    if (restValue === "-") return "dropset";
-    if (restValue?.endsWith("Sec")){
-        const secs = parseFloat(restValue);
-        if (secs > 0 && secs < 15 && rirValue === "-") return "restpause";
-    }
-    return null;
+// ---- Set types ----
+//
+// Stored explicitly per set as ["settype{i}", type], chosen by the editor's
+// toggle (exercises.js's cycleSetType) -- never inferred from rest/RIR
+// values. Warmup shows "W" and is excluded from every stat; a drop set is
+// its own set; a rest-pause set is the SAME set as the one before it
+// (shares its number, reps merged in). Both drop and rest-pause follow the
+// previous set in quick succession, so that PREVIOUS set's rest (rest is
+// always "rest after this set") is limited to under QUICK_REST_MAX_SECONDS.
+const SET_TYPES = ["normal", "warmup", "drop", "restpause"];
+const SET_TYPE_LABELS = {normal: "N", warmup: "W", drop: "D", restpause: "RP"};
+const QUICK_REST_MAX_SECONDS = 15;
+function isQuickSetType(type){
+    return type === "drop" || type === "restpause";
 }
-// RIR this high or above isn't a real working set -- excluded from
-// volume/averages entirely (excludeWarmupSets below) rather than just
-// visually labeled, since a warmup set dragging those numbers around
-// would misrepresent the actual working session.
-const WARMUP_RIR_THRESHOLD = 5;
-function isWarmupSet(rirValue){
-    return rirValue !== "-" && parseFloat(rirValue) >= WARMUP_RIR_THRESHOLD;
+// "-" is this app's stored zero rest; "" is the unset placeholder.
+function isQuickRest(restValue){
+    if (restValue === "-" || restValue === "") return true;
+    return /^\d+(\.\d+)?Sec$/.test(restValue) && parseFloat(restValue) < QUICK_REST_MAX_SECONDS;
+}
+
+// One-time conversion of an exercise's tuples from the old inferred set
+// types to explicit settype{i} entries. Old rule: setnum "W" = warmup;
+// own rest "-" = drop set; own rest 1-14s with RIR "-" = rest-pause. The
+// old per-set superset{i} pairing fields are dropped here (see
+// migrateSetTypesInExercises for how they become exercise groups).
+// Returns the same array untouched when it's already been converted.
+function migrateExerciseSetTypes(tuples){
+    if (!Array.isArray(tuples)) return tuples;
+    const hasSuperset = tuples.some(([k]) => /^superset\d+$/.test(k));
+    const hasSettype = tuples.some(([k]) => /^settype\d+$/.test(k));
+    if (hasSettype && !hasSuperset) return tuples;
+    const get = (key) => tuples.find(([k]) => k === key)?.[1];
+    const out = [];
+    tuples.forEach(entry => {
+        if (/^superset\d+$/.test(entry[0])) return;
+        out.push(entry);
+        const m = entry[0].match(/^rir(\d+)$/);
+        if (!m || hasSettype) return;
+        const i = m[1];
+        const rest = get(`rest${i}`), rir = get(`rir${i}`);
+        let type = "normal";
+        if (get(`setnum${i}`) === "W") type = "warmup";
+        else if (rest === "-") type = "drop";
+        else if (/Sec$/.test(rest || "") && parseFloat(rest) > 0 && parseFloat(rest) < 15 && rir === "-") type = "restpause";
+        out.push([`settype${i}`, type]);
+    });
+    return out;
+}
+// Whole workoutExercises/template object: converts every exercise, and
+// turns any old superset{i} pairings ("otherKey:setIndex") into exercise
+// groups -- ["group", ownerKey] on every member, owner being whichever
+// paired exercise comes first in the workout.
+function migrateSetTypesInExercises(exercisesObj){
+    if (!exercisesObj || typeof exercisesObj !== "object") return exercisesObj;
+    const keys = Object.keys(exercisesObj).filter(k => Array.isArray(exercisesObj[k]));
+    const groupOf = {};
+    const find = (k) => groupOf[k] && groupOf[k] !== k ? (groupOf[k] = find(groupOf[k])) : k;
+    keys.forEach(k => exercisesObj[k].forEach(([key, val]) => {
+        if (!/^superset\d+$/.test(key) || !val) return;
+        const other = String(val).split(":")[0];
+        if (!keys.includes(other)) return;
+        const [a, b] = [find(k), find(other)];
+        if (a === b) return;
+        // Union, keeping whichever comes first in the workout as the root/owner.
+        if (keys.indexOf(a) < keys.indexOf(b)) groupOf[b] = a; else groupOf[a] = b;
+        groupOf[k] ??= k; groupOf[other] ??= other;
+    }));
+    const result = {...exercisesObj};
+    keys.forEach(k => {
+        let tuples = migrateExerciseSetTypes(exercisesObj[k]);
+        if (groupOf[k] && !tuples.some(([key]) => key === "group")){
+            tuples = tuples.concat([["group", find(k)]]);
+        }
+        result[k] = tuples;
+    });
+    return result;
+}
+function needsSetTypeMigration(exercisesObj){
+    return Object.values(exercisesObj || {}).some(t => Array.isArray(t) && t.some(([k]) => /^setnum\d+$/.test(k)) &&
+        (!t.some(([k]) => /^settype\d+$/.test(k)) || t.some(([k]) => /^superset\d+$/.test(k))));
 }
 // Drops EVERY field belonging to a warmup-flagged set (its setnum, reps,
 // weight, rest, tut -- not just its rir) before any stat sees it, so it
 // contributes to nothing: not totalSets, not totalReps/Vol, not any
-// average. Keyed off setnum's own DISPLAYED value ("W", exercises.js's
-// refreshSetDisplay) rather than re-deriving from rir independently --
-// that value is already the single source of truth for what showed on
-// screen while logging, so this can never disagree with it. Never
-// called for isometric exercises -- their setnum never becomes "W" in
-// the first place (refreshSetDisplay/cycleSetTypeState both skip them).
+// average. Keyed off the set's explicit settype{i} ("warmup"), or its
+// displayed setnum "W" (the same thing, as exercises.js's renumberSets
+// shows it). Isometric sets are always "normal" -- their toggle is disabled.
 function excludeWarmupSets(array){
     const warmupIndices = new Set(
-        array.filter(([k,v]) => /^setnum\d+$/.test(k) && v === "W").map(([k]) => k.match(/\d+$/)[0])
+        array.filter(([k,v]) => (/^settype\d+$/.test(k) && v === "warmup") || (/^setnum\d+$/.test(k) && v === "W")).map(([k]) => k.match(/\d+$/)[0])
     );
     if (!warmupIndices.size) return array;
     return array.filter(([k]) => {
@@ -976,22 +1030,35 @@ function tierForVol(vol){
     }
 }
 
-// Call once per newly-logged (today's) workout. For every muscle that
-// actually got real volume, decays its current stored tier, adds this
-// workout's contribution, clamps to the same 0-5 range applyTierColor
-// renders, and stamps lastUpdated=now. A muscle with zero contribution is
+// Call once per newly-logged workout, with the workout's own END time
+// (epoch ms). For every muscle that actually got real volume, decays its
+// current stored tier up to that moment, adds this workout's contribution,
+// clamps to the same 0-5 range applyTierColor renders, and stamps
+// lastUpdated=endedAt -- so the fade clock runs from when the workout
+// actually finished, not from when it happened to be saved. A workout
+// that ended longer ago than the longest fade window has nothing left to
+// show and is skipped, which is what keeps backfilled history from
+// spiking CURRENT soreness (this used to be a calendar "logged today"
+// check at each call site instead -- a workout ending at 11pm and saved
+// after midnight never counted at all). A muscle with zero contribution is
 // left completely untouched -- no decay-then-rewrite -- so incidental
 // non-involvement doesn't reset that muscle's own decay clock.
-async function applyWorkoutToMuscleSoreness(workoutExercises){
+async function applyWorkoutToMuscleSoreness(workoutExercises, endedAt = Date.now()){
+    const now = Date.now();
+    if (!Number.isFinite(endedAt)) endedAt = now;
+    endedAt = Math.min(endedAt, now);
+    if (now - endedAt >= SORENESS_LARGE_HOURS * 3600000) return;
     const percents = computeWorkoutMuscleVolumePercents(workoutExercises);
     const data = window.muscleSorenessData || (window.muscleSorenessData = {});
-    const now = Date.now();
     let changed = false;
     percents.forEach((pct, muscle) => {
         const contribution = tierForVol(pct);
         if (contribution <= 0) return;
-        const current = decayedTier(data[muscle], now, muscle);
-        data[muscle] = { tier: Math.max(0, Math.min(TIER_COLORS.length, current + contribution)), lastUpdated: now };
+        const current = decayedTier(data[muscle], endedAt, muscle);
+        // A record already stamped later than this workout (e.g. a newer
+        // workout or a manual +/- saved first) keeps its own later stamp.
+        const lastUpdated = Math.max(endedAt, data[muscle]?.lastUpdated || 0);
+        data[muscle] = { tier: Math.max(0, Math.min(TIER_COLORS.length, current + contribution)), lastUpdated };
         changed = true;
     });
     if (changed) await window.LoggerDB.saveMuscleSoreness(data);
@@ -1149,6 +1216,30 @@ async function migrateSorenessField(db, workoutLogData){
     return migrated;
 }
 
+// One-time conversion to explicit set types (migrateSetTypesInExercises
+// above), for saved workouts and templates. A no-op on every load after
+// the first, since converted data no longer matches needsSetTypeMigration.
+async function migrateSetTypes(db, workoutLogData){
+    let changed = false;
+    const migrated = workoutLogData.map(([key, value]) => {
+        if (!needsSetTypeMigration(value.workoutExercises)) return [key, value];
+        changed = true;
+        return [key, {...value, workoutExercises: migrateSetTypesInExercises(value.workoutExercises)}];
+    });
+    if (changed) await saveWorkoutLog(db, migrated);
+    return migrated;
+}
+async function migrateTemplateSetTypes(db, templates){
+    let changed = false;
+    const migrated = Object.fromEntries(Object.entries(templates).map(([name, data]) => {
+        if (!needsSetTypeMigration(data)) return [name, data];
+        changed = true;
+        return [name, migrateSetTypesInExercises(data)];
+    }));
+    if (changed) await saveTemplates(db, migrated);
+    return migrated;
+}
+
 // Normalizes a muscleSoreness record to the current {tier, lastUpdated}
 // shape regardless of which OLDER shape it's coming from: a bare number
 // (the very first shape, straight from JSON.parse(localStorage.muscleSoreness)
@@ -1223,16 +1314,27 @@ window.LoggerDB = {
 // page's own footer/button. Bundles everything into one downloaded JSON
 // file the user fully controls, independent of this device's own
 // IndexedDB/localStorage/service-worker cache.
+// localStorage keys that hold user data (not derived caches like nameMap/rz,
+// which index.js rebuilds on its own). Stored as their raw strings so a
+// restore writes back exactly what was there. Head images are data: URLs.
+const BACKUP_LOCAL_KEYS = ["measuredValues", "customHeadFront", "customHeadBack", "customHeadFrontPos", "customHeadBackPos"];
+
 async function handleFullBackup(e){
     e?.preventDefault?.();
+    // apiKey deliberately left out -- this file gets shared/AirDropped/
+    // saved to cloud drives, and a key in it is a key anyone can bill
+    // against. Restore keeps whatever key the device already has.
+    const {apiKey, ...aiConfig} = JSON.parse(localStorage.aiConfig || "{}");
     const backup = {
-        version: 1,
+        version: 2,
         exportedAt: new Date().toISOString(),
         workoutLogData: window.workoutLogData || [],
         templatesData: window.templatesData || {},
         muscleSorenessData: window.muscleSorenessData || {},
         customExercisesData: window.customExercisesData || {},
         savedSettings: JSON.parse(localStorage.savedSettings || "{}"),
+        aiConfig,
+        localData: Object.fromEntries(BACKUP_LOCAL_KEYS.filter(k => localStorage[k] !== undefined).map(k => [k, localStorage[k]])),
     };
     const filename = `logger-one-backup-${new Date().toISOString().slice(0,10)}.json`;
     const json = JSON.stringify(backup, null, 2);
@@ -1865,11 +1967,16 @@ const PAGE_SCRIPTS = {
 };
 
 async function initApp(){
+    // Asks the browser to exempt this app's storage (IndexedDB: workouts,
+    // templates, soreness, custom exercises; localStorage: settings, images)
+    // from automatic eviction under storage pressure. Fire-and-forget --
+    // browsers that don't support it, or decline, just keep the default.
+    navigator.storage?.persist?.().catch(() => {});
     try {
         dbInstance = await openDB();
         await migrateFromLocalStorage(dbInstance);
-        window.workoutLogData = await migrateSorenessField(dbInstance, await loadWorkoutLog(dbInstance));
-        window.templatesData = await loadTemplates(dbInstance);
+        window.workoutLogData = await migrateSetTypes(dbInstance, await migrateSorenessField(dbInstance, await loadWorkoutLog(dbInstance)));
+        window.templatesData = await migrateTemplateSetTypes(dbInstance, await loadTemplates(dbInstance));
         window.muscleSorenessData = await migrateMuscleSorenessTimestamps(dbInstance, await loadMuscleSoreness(dbInstance));
         window.customExercisesData = await loadCustomExercises(dbInstance);
     } catch(e){
@@ -1878,8 +1985,12 @@ async function initApp(){
         // the app still works, just without the larger storage ceiling.
         console.warn("IndexedDB unavailable, using localStorage for this session", e);
         dbAvailable = false;
-        window.workoutLogData = localStorage?.workoutLogObject ? JSON.parse(localStorage.workoutLogObject) : [];
-        window.templatesData = localStorage?.templates ? JSON.parse(localStorage.templates) : {};
+        // Set-type conversion applied in memory only on this path (no DB to
+        // persist it to) -- same reasoning as the soreness normalization below.
+        window.workoutLogData = (localStorage?.workoutLogObject ? JSON.parse(localStorage.workoutLogObject) : [])
+            .map(([key, value]) => [key, needsSetTypeMigration(value.workoutExercises) ? {...value, workoutExercises: migrateSetTypesInExercises(value.workoutExercises)} : value]);
+        window.templatesData = Object.fromEntries(Object.entries(localStorage?.templates ? JSON.parse(localStorage.templates) : {})
+            .map(([name, data]) => [name, needsSetTypeMigration(data) ? migrateSetTypesInExercises(data) : data]));
         // This path bypasses loadMuscleSoreness/migrateMuscleSorenessTimestamps
         // entirely (no DB to read from), so old-shape records need the same
         // normalization applied here directly instead.

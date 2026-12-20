@@ -35,7 +35,17 @@ const pastWorkoutsObject = (window.workoutLogData||[]).sort(([k1,v1],[k2,v2])=> 
 let d = new DataInterface();
 d.new(Object.fromEntries(pastWorkoutsObject));
 
-const partsObject = {delts: ["side-delts","front-delts","rear-delts"],chest:["upper-chest","lower-chest"],neck:["neck"],core:["core","obliques"],back:["lats","lower-traps","traps","rhomboids","low-back"],arms:["triceps","biceps","forearms"], legs:["quads","hams","calves"],glutes:["glutes"]}
+// Each entry is a SUBSTRING matched against an exercise's stored mover
+// names (DataInterface.byTarget: part.includes(target)). Workouts keep the
+// mover names their exercise had when they were logged, so these have to
+// match both naming schemes: the hyphenated/plural ones from before
+// exercisesDB's 10a5d13 revision ("side-delts", "quads", "hams",
+// "lower-back") and the SVG data-name ones after it ("sidedelt", "quad",
+// "hamstrings", "erectorspinae"). The old list only matched the former, so
+// every workout logged since then scored 0 for delts/chest/core/legs. No
+// stored mover name contains more than one of these substrings, so nothing
+// is counted twice.
+const partsObject = {delts: ["delt","rotator","shoulder"],chest:["chest"],neck:["neck"],core:["abs","abdom","oblique","core"],back:["lats","trap","rhomboid","erector","back","teres"],arms:["triceps","biceps","forearm","brachioradialis","grip"], legs:["quad","ham","calves","adductor","thigh","legs"],glutes:["glute","abductor"]}
 
 // Unguarded JSON.parse(localStorage.nameMap) threw "undefined is not valid
 // JSON" whenever this page loaded before nameMap had ever been written

@@ -928,7 +928,10 @@ const statsWebGraph = (container,array,title,unit="%") => {
     // let d = `M ${x-values[7]} ${y+values[7]} L ${x-values[0]} ${y-5-values[0]} L ${x+5+values[1]} ${y-10-values[1]} L ${x+11+values[2]} ${y-10} L ${x+16+values[3]} ${y-5+values[3]} L ${x+16+values[4]} ${y+values[4]} L ${x+11} ${y+5+values[5]} L ${x+5} ${y+5+values[6]} L ${x-values[7]} ${y+values[7]}`;
     
     let labelCoords = points.split("L").slice(1)
-    labelCoords.push(` ${center[0]+(15+scaledValues[n-1])*Math.sin(0)} ${center[1]-(15+scaledValues[n-1])*Math.cos(0)} `);
+    // The top vertex is the path's "M" point, so split("L") above skips it --
+    // rebuilt here with the same 25+value radius and rounding drawShape uses
+    // (was 15+value, which put this one label inside the shape).
+    labelCoords.push(` ${Math.round(center[0]+(25+scaledValues[n-1])*Math.sin(0))} ${Math.round(center[1]-(25+scaledValues[n-1])*Math.cos(0))} `);
     let i=0;
     for (let el of labelCoords){
         let cloneText = text.cloneNode(true);

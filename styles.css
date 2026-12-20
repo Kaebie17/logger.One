@@ -1661,51 +1661,45 @@ svg > path:nth-child(23) {
         gap: 0.8vw;
         padding: 1vh 0;
     }
-    /* Drop set / rest-pause (exercises.js's classifySetType, read from
-       THIS set's own rest+RIR values only) -- fills the set-number box's
-       own background instead of outlining the whole row, so it reads as
-       "this SET is special" without touching the row's already
-       fully-budgeted width. pastworkout.js's history view uses the exact
-       same two classes/colors on its own read-only set-number display. */
-    /* NOT var(--template-color-soft) -- that's this page's own background/
-       border/gradient color already, so a box filled with it just blended
-       into the rest of the UI instead of standing out as a special-set
-       indicator. */
-    #createexercisespage > #selectionlistdisplay > div > span > input.dropset-cell,
-    #pastworkout output.dropset-cell{
-        background-color: #3b7dd1 !important;
+    /* Set-type toggle (exercises.js's content()/cycleSetType) -- sits just
+       before the remove button and shows N / W / D / RP as text; same
+       footprint as the set-number cell so the row still fits a 320px phone. */
+    #createexercisespage > #selectionlistdisplay > div > span > .settype-btn{
+        width: 6vw;
+        min-width: 1.4rem;
+        flex-shrink: 0;
+        height: 4vh;
+        min-height: 1.8rem;
+        padding: 0;
+        margin: 0;
+        border: 1.5px solid white;
+        border-radius: 0.4vh;
+        background-color: var(--template-color-mid);
         color: white;
+        font-size: 0.6rem;
+        font-weight: 700;
+        align-self: center;
     }
-    #createexercisespage > #selectionlistdisplay > div > span > input.restpause-cell,
-    #pastworkout output.restpause-cell{
-        background-color: #d1543b !important;
-        color: white;
+    #createexercisespage > #selectionlistdisplay > div > span > .settype-btn:disabled{
+        opacity: 0.3;
     }
-    /* Warmup (RIR 5+, functions.js's isWarmupSet) -- independent of
-       dropset/restpause above, so its own color. Excluded from every
-       stat (excludeWarmupSets), same exclusion history's own recompute
-       applies. */
-    #createexercisespage > #selectionlistdisplay > div > span > input.warmup-cell,
-    #pastworkout output.warmup-cell{
-        background-color: #d9a73b !important;
-        color: black;
+    /* The last set's rest (nothing comes after it) and, for a set followed by
+       a drop/rest-pause set, the long-rest options -- see
+       refreshRestAvailability. */
+    #createexercisespage > #selectionlistdisplay > div > span > select:disabled{
+        opacity: 0.35;
     }
-    /* Superset -- paired with another exercise's set (exercises.js's
-       cycleSetTypeState/openSupersetPopup/applySupersetPair), tracked via
-       the button's own dataset plus the superset{i} hidden field, not
-       Rest/RIR (there's no single-field rule for it the way the other
-       three have). */
-    #createexercisespage > #selectionlistdisplay > div > span > input.superset-cell,
-    #pastworkout output.superset-cell{
-        background-color: #8a5fd1 !important;
-        color: white;
+    /* Superset button revealed by swiping an exercise header the opposite
+       way to Delete (exercises.js's dragAction). Inherits the Delete
+       button's zero-width/zero-font starting state from the rule above. */
+    #createexercisespage > #selectionlistdisplay > span > button.group-btn{
+        background-color: var(--template-color-soft);
     }
-    /* exercises.js's openSupersetPopup builds this dialog dynamically with
-       no classes of its own -- styled by tag/structure instead of a class
-       hook, since there's nothing else on the page it could collide with.
-       Previously had no layout at all beyond the lone checkbox fix below,
-       which is why it looked like unstyled browser defaults. */
-    #supersetprompt{
+    /* Exercises in a superset/circuit (data-group on the _container). */
+    #createexercisespage > #selectionlistdisplay > span.grouped > custom-option-element{
+        border-left: 0.5rem solid var(--template-color-soft);
+    }
+    #groupprompt{
         background-color: var(--template-color-mid);
         color: white;
         border: none;
@@ -1713,43 +1707,33 @@ svg > path:nth-child(23) {
         padding: 1.6rem;
         width: 80vw;
         max-width: 22rem;
+        max-height: 80dvh;
+        overflow-y: auto;
         display: flex;
         flex-direction: column;
         gap: 1rem;
     }
-    #supersetprompt::backdrop{
+    #groupprompt::backdrop{
         background-color: rgba(0,0,0,0.6);
     }
-    #supersetprompt > p{
+    #groupprompt > p{
         font-size: 1.1rem;
         font-weight: 700;
         margin: 0;
         text-align: center;
     }
-    #supersetprompt select{
-        width: 100%;
-        background-color: var(--template-color-black);
-        color: white;
-        border: 1px solid var(--template-color-soft);
-        border-radius: 0.4rem;
-        padding: 0.6rem;
-        font-size: 1rem;
-    }
-    #supersetprompt select:disabled{
-        opacity: 0.4;
-    }
-    #supersetprompt label{
+    #groupprompt label{
         display: flex;
         align-items: center;
         gap: 0.6rem;
         font-size: 0.95rem;
     }
-    #supersetprompt .supersetprompt-actions{
+    #groupprompt .groupprompt-actions{
         display: flex;
         gap: 0.8rem;
         margin-top: 0.4rem;
     }
-    #supersetprompt .supersetprompt-actions > button{
+    #groupprompt .groupprompt-actions > button{
         flex: 1;
         padding: 0.7rem;
         border-radius: 0.4rem;
@@ -1757,18 +1741,18 @@ svg > path:nth-child(23) {
         font-size: 1rem;
         font-weight: 600;
     }
-    #supersetprompt .supersetprompt-actions > button:first-child{
+    #groupprompt .groupprompt-actions > button:first-child{
         background-color: var(--template-color-soft);
         color: white;
     }
-    #supersetprompt .supersetprompt-actions > button:last-child{
+    #groupprompt .groupprompt-actions > button:last-child{
         background-color: transparent;
         color: white;
         border: 1px solid white;
     }
     /* Same checkbox fix as settingspage's ai-preview-card-header -- the
        global appearance:none reset strips native checkboxes to nothing. */
-    #supersetprompt input[type="checkbox"]{
+    #groupprompt input[type="checkbox"]{
         width: 1.6rem;
         height: 1.6rem;
         flex-shrink: 0;
@@ -1779,14 +1763,17 @@ svg > path:nth-child(23) {
         place-content: center;
         vertical-align: middle;
     }
-    #supersetprompt input[type="checkbox"]:checked{
+    #groupprompt input[type="checkbox"]:checked{
         background-color: var(--template-color-soft);
     }
-    #supersetprompt input[type="checkbox"]:checked::after{
+    #groupprompt input[type="checkbox"]:checked::after{
         content: "✓";
         color: white;
         font-size: 1.1rem;
         line-height: 1;
+    }
+    #groupprompt input[type="checkbox"]:disabled{
+        opacity: 0.4;
     }
     /* Isometric rows (exercises.js's content(), the isometric-row class)
        keep the exact same underlying field order/count as a dynamic row --
@@ -1798,13 +1785,9 @@ svg > path:nth-child(23) {
     #createexercisespage > #selectionlistdisplay > div > span.isometric-row > select[name^="tut"]{
         order: -1;
     }
-    /* The set-number cell is now type="submit" (exercises.js's content()/
-       cycleSetTypeState) instead of a plain disabled text input -- same
-       element kind the remove button next to it already uses, just
-       tappable now to cycle Warmup/Drop set/Rest-pause/Superset/Normal.
+    /* Set-number cell -- display only (exercises.js renumberSets writes it);
        background/color set explicitly since appearance:none (the shared
-       button/input/select reset above) strips the native control chrome
-       this used to fall back on. */
+       button/input/select reset above) strips the native control chrome. */
     #createexercisespage > #selectionlistdisplay > div > span > input.setnum-btn{
         width: 5vw;
         min-width: 1.1rem;
@@ -2076,8 +2059,13 @@ svg > path:nth-child(23) {
         opacity: 25%;
         cursor: pointer;
     }
-    #historypage .date-area:hover{
-        opacity: 0;
+    /* Hover-to-peek at the card under the date overlay -- mouse only. On a
+       touch screen a tap applies :hover and it sticks until the next tap
+       elsewhere, which just made the date vanish. */
+    @media (hover: hover) and (pointer: fine){
+        #historypage .date-area:hover{
+            opacity: 0;
+        }
     }
     /* past wprlout page */
     #pastworkout{

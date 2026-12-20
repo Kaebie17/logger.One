@@ -271,10 +271,9 @@ async function saveWorkoutFunction(event) {
     temp.set(key , {workoutName,workoutDate,workoutStartTime,workoutEndTime,workoutIntensity,workoutSystemicFatigue,workoutExercises,workoutUnit});
     await window.LoggerDB.saveWorkoutLog(Array.from(temp));
     temp = "";
-    // Same today-vs-backdated distinction workoutSystemicFatigue's own
-    // eligibility check above already draws -- a "log past workout" entry
-    // backfilling old history shouldn't spike CURRENT muscle soreness.
-    if (workoutDate === new Date().toLocaleDateString()) await applyWorkoutToMuscleSoreness(workoutExercises);
+    // Soreness decays from the workout's actual end time; old backfilled
+    // history is skipped inside applyWorkoutToMuscleSoreness itself.
+    await applyWorkoutToMuscleSoreness(workoutExercises, parseLocaleDateTime(endDate, workoutEndTime).getTime());
     let bool = prompt("Save as template/Replace template");
     if (bool || bool === ""){
         let templatesArr = Object.entries(window.templatesData || {});

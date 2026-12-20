@@ -72,11 +72,15 @@ const statsByChunk = (stat,chunk,index = currentIndex) => {
             let ed = parseLocaleDate(ar[lInx]);
             let sy = `${sd.getFullYear()}`.substring(2,4);
             let ey = `${ed.getFullYear()}`.substring(2,4);
-            let fd = new Date("01-01-"+ sd.getFullYear());
+            // Was new Date("01-01-"+year) -- not an ISO format, so iOS
+            // Safari/WebKit (the installed PWA) parses it as Invalid Date
+            // and every week number came out NaN; Chrome happens to accept it.
+            let fd = new Date(sd.getFullYear(), 0, 1);
             if (ey!==sy){
                 let lastValIndex = ar.findIndex(e => sd.getMonth() !== parseLocaleDate(e).getMonth());
-                let nextfd = new Date("01-01-"+ parseLocaleDate(ar[lastValIndex]).getFullYear());
-                let week1 = Math.floor((ar[lastValIndex-1]-fd)/(24*60*60*1000)/7);
+                let nextfd = new Date(parseLocaleDate(ar[lastValIndex]).getFullYear(), 0, 1);
+                // ar[] holds date STRINGS -- subtracting a Date from one is NaN.
+                let week1 = Math.floor((parseLocaleDate(ar[lastValIndex-1])-fd)/(24*60*60*1000)/7);
                 let week2 = Math.floor((ed-nextfd)/(24*60*60*1000)/7);
                 if (sy && !chartLegend.includes(sd.getFullYear())){chartLegend.push(sd.getFullYear())};
                 if (ey && !chartLegend.includes(ed.getFullYear())){chartLegend.push(ed.getFullYear())};
@@ -155,7 +159,9 @@ function extractStats(filterStr,f,{targetdates}){
     let result = {};
     targetdates = targetdates.sort((d1,d2) => parseLocaleDate(d1) - parseLocaleDate(d2));
     targetdates.forEach( dt => {
-        let workoutOnDt = [pastWorkoutsArray.find(([d,v]) => d.includes(dt))]; // will find the first workout of the day, any subsequent workouts on the same day would be missed.
+        // Exact date match on the key's date half -- d.includes(dt) also
+        // matched "11/2/2026 ..." when looking for "1/2/2026".
+        let workoutOnDt = [pastWorkoutsArray.find(([d,v]) => d.split(" ")[0] === dt)]; // will find the first workout of the day, any subsequent workouts on the same day would be missed.
         if(!workoutOnDt[0]){result[dt] = {}; return;}
         workoutOnDt.forEach(([d,{workoutName, workoutDate, workoutStartTime, workoutExercises,...o}]) =>{
             if (d.includes(dt) && (targetprogram === "" || workoutName === targetprogram) && (targetexercise === "" || Object.keys(workoutExercises).includes(targetexercise))){
@@ -186,9 +192,11 @@ function extractStats(filterStr,f,{targetdates}){
                     let valObj = {};
                     let valuesArr = [v.find(([k,v])=> k===filterStr[0]||k.includes(filterStr[0]))] //v.filter(([k,v])=> filterStr.some(str => k === str)||filterStr.some(str => k.includes(str)));
                     valuesArr.forEach(([k,v])=>{
-                        
-                        if (valObj.hasOwnProperty(k.match(/[^\d]+/)[0]))  (valObj[k.match(/[^\d]+/)[0]]).push(parseInt(v)) ;
-                        else valObj[k.match(/[^\d]+/)[0]] = [parseInt(v)] ;
+                        // A non-numeric stored value ("-", "error") parsed to
+                        // NaN, which then poisoned the whole week/month sum.
+                        let num = parseInt(v) || 0;
+                        if (valObj.hasOwnProperty(k.match(/[^\d]+/)[0]))  (valObj[k.match(/[^\d]+/)[0]]).push(num) ;
+                        else valObj[k.match(/[^\d]+/)[0]] = [num] ;
                     })
 
                     filterStr.forEach(k => valObj[k.match(/[^\d]+/)[0]] = f.call(this,valObj[k.match(/[^\d]+/)[0]]));
@@ -271,7 +279,7 @@ function handleStatChange(e){
     let stat = e.target.value;
     let name = e.target.selectedOptions[0].textContent.toLowerCase();
     if (e.target.id.includes("daily")) graphics(dailyOrCustom.lastElementChild.firstElementChild,dailyOrCustom.lastElementChild.lastElementChild)([{[name]: statsByChunk(stat,"daily")}],xAxisLabelArr,chartLegend);
-    if (e.target.id.includes("weekly")) graphics(weeklyTrends.lastElementChild.firstElementChild,weeklyTrends.lastElementChild.lastElementChild)([{[name]: statsByChunk(stat,"weekly")}],xAxisLabelArr.chartLegend);
+    if (e.target.id.includes("weekly")) graphics(weeklyTrends.lastElementChild.firstElementChild,weeklyTrends.lastElementChild.lastElementChild)([{[name]: statsByChunk(stat,"weekly")}],xAxisLabelArr,chartLegend);
     if (e.target.id.includes("monthly")) graphics(monthlyTrends.lastElementChild.firstElementChild,monthlyTrends.lastElementChild.lastElementChild)([{[name]: statsByChunk(stat,"monthly")}],xAxisLabelArr,chartLegend);
 }
 

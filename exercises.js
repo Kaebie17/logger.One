@@ -211,15 +211,22 @@ const doneSelectionFunction = (event) => {
     const span = document.createElement("span");
     const button = document.createElement("button");
     loadOptions(exerciseDetails,"custom-option-element",selectionListDisplay,{value: "name", id:"name", src: ["media","imagelinks",0,""], alt: "name"});
+    const newContainers = [];
     [...selectionListDisplay.children].filter(e => e.nodeName === "CUSTOM-OPTION-ELEMENT").forEach(elm => {
       let container = span.cloneNode("true");
       let delBtn = button.cloneNode("true");
       delBtn.textContent = "Delete"
       delBtn.onclick = removeSelectedExercise;
+      let groupBtn = button.cloneNode("true");
+      groupBtn.className = "group-btn";
+      groupBtn.textContent = "Superset";
+      groupBtn.onclick = openGroupDialog;
       container.id = elm.id+"_container";
       elm.before(container);
+      container.append(groupBtn);
       container.append(elm);
       container.append(delBtn);
+      newContainers.push(container);
       [...elm.shadowRoot.children].forEach(el => {el.id ? el.onclick = "" : el.childElementCount? el.firstElementChild.onclick = "": ""; });
       elm.addEventListener("click", addData) ;
       elm.addEventListener("pointerdown", dragAction) ;
@@ -229,8 +236,10 @@ const doneSelectionFunction = (event) => {
         if(effectiveTemplateData && Object.keys(effectiveTemplateData).includes(elm.id)){elm.addEventListener("click", addData,{once: true}); elm.click(); } ;
       }
     })
+    if(!window.location.search.includes('new=true')) applySavedGroups(getEffectiveTemplateData(), newContainers);
+    refreshGroups();
   }
-} 
+}
 
 const saveExercisesFunction = (event) => {
   const exercises = exerciseDB();
@@ -266,11 +275,17 @@ const saveExercisesFunction = (event) => {
           i>=0 ? "" : value.push(["repMultiple", el.lastElementChild.textContent]);
         }
       }) 
+      // The set-type toggles are <button>s, which decendents() above skips
+      // (its "button" exclusion is for the Add Set button) -- read directly.
+      dataEl.querySelectorAll(".settype-btn").forEach(btn => value.push([btn.name, SET_TYPES.includes(btn.value) ? btn.value : "normal"]));
       const isIso = exercises[key]?.type === "isometric";
       const statsExport = getStats(value,["setnum","reps","weight","rir","rest","tut"],decendentObj[1],isIso);
       const {totalSets, totalReps, totalWeight, totalVol, avgRIR, avgRest, avgTUT} = statsExport;
       if (totalReps==="error" || totalWeight==="error" || avgRest==="error" ){alert("Incorrect or incomplete data. Please enter correct information to proceed."); proceed=false; return}
       value.push(["setCount", totalSets],["repCount", totalReps],["load", totalWeight], ["vol", totalVol], ["meanRIR", avgRIR], ["meanRest", avgRest], ["MeanTUT", avgTUT] ) ;
+      // Superset/circuit membership (openGroupDialog) -- the owner's key.
+      const group = document.getElementById(`${key}_container`)?.dataset.group;
+      if (group) value.push(["group", group]);
       savedworkouts[key] = value;
     })
     // Was the stale unitUsed const (computed once at script load) -- if
@@ -444,8 +459,12 @@ const timeOptions = (i,id,name,string,loops,placeholder,step) => {
 // "X.XMin" options are IDENTICAL to what timeOptions("Min",60,...,2)
 // already produced, so every already-saved rest value still matches an
 // option exactly -- no migration pass needed over existing history.
+// The placeholder's value is "" (not the text "Rest") so the last set's
+// rest -- disabled, since rest is "rest after this set" and nothing comes
+// after the last one (refreshRestAvailability) -- saves as empty instead
+// of a word, and getStats can leave it out of the average.
 const restOptions = (i,parent) => {
-  let option = `<option>Rest</option><option value="-">-</option>`;
+  let option = `<option value="">Rest</option><option value="-">-</option>`;
   for (let s=1; s<60; s++) option += `<option value="${s}Sec">${s} Sec</option>`;
   for (let j=0.5; j<120; j+=0.5) option += `<option value="${j.toFixed(1)}Min">${j.toFixed(1)} Min</option>`;
   return `<select id="${parent}Rest${i}" name="rest${i}">${option}</select>`;
@@ -519,7 +538,7 @@ const content = (i,parent) => {
   const isIso = exerciseDB()[parent]?.type === "isometric";
   return `
   <span id="line${i}"${isIso ? ' class="isometric-row"' : ""}>
-    <input type="submit" class="setnum-btn" name="setnum${i}" value="${i}" onclick="cycleSetTypeState(event,'${parent}')">
+    <input type="button" class="setnum-btn" name="setnum${i}" value="${i}" tabindex="-1">
     <input type="number" name="reps${i}" placeholder="${isIso ? "Holds" : "Reps"}" required>
     <p>x<i name="repX${i}">1</i></p>
     <input type="number" name="weight${i}" placeholder="Load" required>
@@ -527,457 +546,119 @@ const content = (i,parent) => {
     ${restOptions(i,parent)}
     ${timeOptions(i,parent,"tut"+i,"Sec",180,"TUT")}
     ${isIso ? effortOptions(i,parent) : timeOptions(i,parent,"rir"+i,"",11,"RIR")}
-    <input type="hidden" name="superset${i}" value="">
+    <button type="button" class="settype-btn" name="settype${i}" value="normal" onclick="cycleSetType(event,'${parent}')"${isIso ? " disabled" : ""}>${SET_TYPE_LABELS.normal}</button>
     <input type="submit" class="remove" id="${i}" name="${parent}" onclick="removeSet(event,name)" value="X" disabled>
   </span>
   `;
 }
-// classifySetType/isWarmupSet/excludeWarmupSets/mergeRestPauseSets live in
-// functions.js -- shared with pastworkout.js's history view, which needs
-// the exact same classification to color its own read-only set-number
-// display the same way and to keep its own averages/volume consistent
-// with these. In THIS file, they're only ever used for AUTO-classifying
-// from Rest/RIR/superset data (seedSetTypeFromData below) -- a manual
-// edit of those fields, or a set being repopulated from already-saved
-// data, where there's no click to say what was meant. A button click
-// already knows the answer directly (cycleSetTypeState), so it never
-// routes through these to figure out what it just did.
-function seedSetTypeFromData(restValue, rirValue, supersetValue){
-  if (supersetValue) return "superset";
-  if (isWarmupSet(rirValue)) return "warmup";
-  return classifySetType(restValue, rirValue) || "normal";
+// ---- Set types (within one exercise) ----
+//
+// The toggle before each row's remove button (content() above) cycles
+// Normal -> Warmup -> Drop -> Rest-pause and saves as settype{i} -- see
+// SET_TYPES in functions.js. Nothing is inferred from rest/RIR values
+// any more; the toggle's value is the only source of truth. Row children
+// are read by index -- content()'s fixed order: setnum=0, reps=1, repX=2,
+// weight=3, BW span=4, rest=5, tut=6, rir=7, settype=8, remove=9.
+function getSetLines(exerciseEl){
+  return exerciseEl ? [...exerciseEl.children].filter(el => el.id?.startsWith("line")) : [];
 }
-// A rest-pause set isn't a separate set at all (it's the SAME set
-// continued after a near-zero pause -- see mergeRestPauseSets), so it
-// shows the SAME NUMBER as the real set it continues, but its OWN
-// dedicated color regardless of what that real set's own color is --
-// copying the real set's color too would mean no color at all whenever
-// that set is just a plain normal set (the common case), which would
-// make a rest-pause invisible instead of standing out like the other
-// three types do. A warmup's position in the raw array shouldn't count
-// toward numbering either -- it shows "W" instead. Every OTHER set is
-// renumbered 0,1,2... counting only itself, independent of where it
-// actually sits in the underlying array. Re-run fresh over every line
-// each time (not toggled incrementally), since any one set's type
-// changing can shift every number after it and change what a later
-// rest-pause set is continuing.
-// A rest-pause set is only meaningful as the continuation of a REAL
-// (non-warmup) working set before it -- there's nothing for it to
-// continue if it IS the first real set in the exercise. A warmup before
-// it doesn't count as that real predecessor either (see renumberSets --
-// warmups never become prevLabel), so this walks every line up to i and
-// only returns false once it actually finds a non-warmup one.
-function isFirstWorkingSet(exerciseEl, i){
-  if (!exerciseEl) return true;
-  const lines = [...exerciseEl.children].filter(el => el.id?.startsWith("line"));
-  for (const lineEl of lines){
-    const setnumEl = lineEl.children[0];
-    if (!setnumEl) continue;
-    const lineIdx = setnumEl.name.match(/\d+$/)?.[0];
-    if (Number(lineIdx) === Number(i)) return true; // reached this set with no real predecessor found yet
-    if ((setnumEl.dataset.setType || "normal") !== "warmup") return false; // a real set precedes it
-  }
-  return true;
+function getSetType(lineEl){
+  const v = lineEl.children[8]?.value;
+  return SET_TYPES.includes(v) ? v : "normal";
 }
-// Puts the right class directly on the given setnum element for the
-// given type -- nothing else, no querying, no other element involved.
-// Called right at the point something already knows both the element
-// and the type (a click, or an auto-classified field edit), instead of
-// being decided by a separate pass over the whole exercise.
-function colorSetnum(el, type){
-  el.classList.remove("dropset-cell","restpause-cell","warmup-cell","superset-cell");
-  if (type === "dropset") el.classList.add("dropset-cell");
-  else if (type === "restpause") el.classList.add("restpause-cell");
-  else if (type === "warmup") el.classList.add("warmup-cell");
-  else if (type === "superset") el.classList.add("superset-cell");
-}
-// Numbering only -- color is never decided here (colorSetnum, called
-// directly wherever a type is actually assigned, already handled it).
-// This still has to look at every set, because a warmup's position
-// shouldn't count and a rest-pause set shows whatever real set precedes
-// it -- both are inherently about the set's neighbors, not itself, so
-// there's no way around a full pass for THIS part specifically.
-function renumberSets(exerciseEl){
-  if (!exerciseEl) return;
-  const lines = [...exerciseEl.children].filter(el => el.id?.startsWith("line"));
-  let displayIdx = 0;
-  let prevLabel = "0";
-  lines.forEach(lineEl => {
-    // Indexed, not querySelector -- content()'s own fixed child order
-    // (setnum,reps,repX,weight,BWspan,rest,tut,rir,superset,remove),
-    // same lookup every other function here already relies on.
-    const setnumEl = lineEl.children[0];
-    if (!setnumEl) return;
-    const type = setnumEl.dataset.setType || "normal";
-    if (type === "restpause"){
-      setnumEl.value = prevLabel;
-    } else if (type === "warmup"){
-      setnumEl.value = "W";
-    } else {
-      const label = String(displayIdx++);
-      setnumEl.value = label;
-      prevLabel = label;
-    }
-  });
-}
-// Undoes a superset pairing on BOTH sides -- the paired (non-main)
-// exercise's Rest selector and setnum button were disabled specifically
-// because they were following this set's pairing, so they need to come
-// back when that pairing goes away, not stay locked forever. Reads the
-// pairing off the SAME superset{i} hidden field applySupersetPair wrote,
-// so there's one source of truth for "what is this paired with" in both
-// directions.
-// Indexed lookup -- content()'s fixed child order again (setnum=0,
-// rest=5, rir=7, superset=8), same pattern renumberSets/cycleSetTypeState
-// use. Takes the exercise's own ELEMENT directly, never its key -- see
-// findExerciseEl below for why.
-function getSetLine(exerciseEl, i){
-  return exerciseEl?.children[Number(i)];
+function setSetType(lineEl, type){
+  const btn = lineEl.children[8];
+  if (!btn) return;
+  btn.value = type;
+  btn.textContent = SET_TYPE_LABELS[type];
 }
 // The exercise's sets div shares its id with the custom-option-element
 // sitting above it in the selection list (loadOptions assigns BOTH the
-// same nameToId'd key) -- document.getElementById(key) would silently
-// return whichever one comes first in the DOM, which is the
-// custom-option-element (it's nested in a container inserted before
-// this div), NOT the div actually holding the line/set rows. Every
-// function here that used to look an exercise up by bare key alone was
-// finding the wrong element and quietly doing nothing to it -- that's
-// the real reason numbering/first-working-set checks weren't working.
-// Scoped to a DIRECT child of #selectionlistdisplay instead -- only the
-// sets div qualifies; the custom-option-element is a grandchild, nested
-// inside its own _container. Needed only where there's genuinely no
-// element reference on hand already (a key parsed out of saved data) --
-// everywhere else, derive the element directly from whatever was
-// clicked/edited (btn.parentElement.parentElement) instead of calling
-// this at all.
+// same nameToId'd key), so a bare getElementById(key) returns the wrong
+// one. Scoped to a DIRECT child of #selectionlistdisplay instead -- only
+// the sets div qualifies.
 function findExerciseEl(key){
   return document.querySelector(`#selectionlistdisplay > #${key}`);
 }
-function unpairSuperset(exerciseEl, i){
-  const thisLine = getSetLine(exerciseEl, i);
-  const thisSuperset = thisLine?.children[8];
-  if (!thisSuperset?.value) return;
-  const [otherKey, j] = thisSuperset.value.split(":");
-  const otherEl = findExerciseEl(otherKey); // only a key is stored, no element reference to reuse here
-  const otherLine = getSetLine(otherEl, j);
-  const otherSuperset = otherLine?.children[8];
-  const otherRest = otherLine?.children[5];
-  const otherSetnum = otherLine?.children[0];
-  if (otherSuperset) otherSuperset.value = "";
-  if (otherRest){
-    otherRest.disabled = false;
-    otherRest.value = "Rest";
-    otherRest.dispatchEvent(new Event("change"));
-  }
-  if (otherSetnum){
-    otherSetnum.disabled = false;
-    otherSetnum.dataset.setType = "normal";
-    otherSetnum.dataset.typeSource = "auto"; // back to normal auto-tracking now that it's unpaired
-    colorSetnum(otherSetnum, "normal");
-  }
-  thisSuperset.value = "";
-  renumberSets(otherEl);
-}
-// Writes the pairing onto BOTH sides symmetrically (so either exercise's
-// own data can tell what it's paired with) and disables + forces "-" on
-// the PAIRED exercise's Rest -- never this one's, since this is the
-// exercise the popup was opened FROM, and openSupersetPopup's own design
-// keeps IT as the "main" side that retains a live Rest selector (that's
-// where the real rest after both exercises' sets gets logged). The
-// paired exercise's own setnum button is also disabled, so a stray tap
-// over there can't silently desync its visual state from this pairing
-// (cycling it would otherwise flip it to Warmup and strip the color
-// while the hidden field still claimed it was paired).
-function applySupersetPair(exerciseEl, i, otherEl, j){
-  const thisLine = getSetLine(exerciseEl, i);
-  const otherLine = getSetLine(otherEl, j);
-  const thisSuperset = thisLine?.children[8];
-  const otherSuperset = otherLine?.children[8];
-  const otherRest = otherLine?.children[5];
-  const otherSetnum = otherLine?.children[0];
-  if (!thisSuperset || !otherSuperset || !otherRest) return;
-  // The STORED reference still has to be the key string (that's what's
-  // actually saved/read back later) -- exerciseEl.id/otherEl.id already
-  // IS that key, so there's no need to also carry the string separately.
-  thisSuperset.value = `${otherEl.id}:${j}`;
-  otherSuperset.value = `${exerciseEl.id}:${i}`;
-  otherRest.value = "-";
-  otherRest.disabled = true;
-  if (otherSetnum){
-    otherSetnum.disabled = true;
-    otherSetnum.dataset.setType = "superset";
-    otherSetnum.dataset.typeSource = "manual"; // locked while paired; unpairSuperset is what releases it
-    colorSetnum(otherSetnum, "superset");
-  }
-}
-function pairSingleSet(exerciseEl, i, otherEl, j){
-  applySupersetPair(exerciseEl, i, otherEl, j);
-  renumberSets(exerciseEl);
-  renumberSets(otherEl);
-}
-// "An option in the corner to select alternating sets... corresponding
-// sets for each exercise" -- pairs set 0 with set 0, set 1 with set 1,
-// and so on, up to however many sets the SHORTER exercise has (nothing
-// to pair a leftover set against on the longer one).
-function pairAlternatingSets(exerciseEl, otherEl){
-  const thisCount = [...exerciseEl.children].filter(el => el.id?.startsWith("line")).length;
-  const otherCount = [...otherEl.children].filter(el => el.id?.startsWith("line")).length;
-  const count = Math.min(thisCount, otherCount);
-  for (let s=0; s<count; s++){
-    applySupersetPair(exerciseEl, s, otherEl, s);
-    const btn = getSetLine(exerciseEl, s)?.children[0];
-    if (btn){
-      // So re-tapping any of THIS exercise's own paired sets continues
-      // the cycle from the right place instead of "normal".
-      btn.dataset.setType = "superset";
-      btn.dataset.typeSource = "manual";
-      colorSetnum(btn, "superset");
+// Numbering + validity, recomputed over the whole exercise since any one
+// set's type can shift every number after it: a warmup shows "W" and
+// doesn't count; a rest-pause shows the number of the set it continues;
+// everything else (normal, drop) gets the next number. A drop/rest-pause
+// with no working set before it (first set, or only warmups before it --
+// e.g. after a removal) has nothing to follow, so it falls back to normal.
+function renumberSets(exerciseEl){
+  let displayIdx = 0;
+  let prevLabel = null;
+  getSetLines(exerciseEl).forEach(lineEl => {
+    const setnumEl = lineEl.children[0];
+    let type = getSetType(lineEl);
+    if (isQuickSetType(type) && prevLabel === null){
+      type = "normal";
+      setSetType(lineEl, type);
     }
-  }
-  renumberSets(exerciseEl);
-  renumberSets(otherEl);
+    if (type === "warmup") setnumEl.value = "W";
+    else if (type === "restpause") setnumEl.value = prevLabel;
+    else {
+      prevLabel = String(displayIdx++);
+      setnumEl.value = prevLabel;
+    }
+  });
 }
-// The real superset UI: pick another exercise already open in this same
-// workout, then either pair just the one set that was tapped or every
-// corresponding set at once (pairAlternatingSets). Only lists exercises
-// that are actually expanded (have at least one set row) -- nothing to
-// pair against otherwise. Cancelling (or there being nothing to pair
-// with at all) moves the button ON to "Normal", the next stop after
-// Superset in the cycle -- NOT back to whatever it was before this tap.
-// Reverting to the previous state would mean the next tap lands on
-// Superset again, which can fail the exact same way, forever -- any
-// failure here has to advance the cycle, not repeat the state that led
-// to it, or the button gets stuck unable to reach Normal at all.
-function openSupersetPopup(exerciseKey, i, btn){
-  const exerciseEl = btn.parentElement.parentElement; // the clicked element's own row's parent -- not a key lookup
-  const otherDivs = [...document.querySelectorAll('#selectionlistdisplay > div')]
-    .filter(div => div.id !== exerciseKey && div.querySelector('span[id^="line"]'));
-  const skipToNormal = () => {
-    const lineEl = btn.parentElement;
+// Rest is "rest after this set":
+//  - the last set's rest means nothing (the workout or the next exercise
+//    follows), so it's disabled and blank;
+//  - a set followed by a drop/rest-pause set is done in quick succession,
+//    so its rest is limited to under QUICK_REST_MAX_SECONDS (default 0 = "-").
+function refreshRestAvailability(exerciseEl){
+  const lines = getSetLines(exerciseEl);
+  lines.forEach((lineEl, k) => {
     const restSelect = lineEl.children[5];
-    const rirSelect = lineEl.children[7];
-    btn.dataset.setType = "normal";
-    btn.dataset.typeSource = "auto";
-    colorSetnum(btn, "normal");
-    restSelect.value = "Rest";
-    rirSelect.value = "RIR";
-    renumberSets(exerciseEl);
-    restSelect.dispatchEvent(new Event("change"));
-  };
-  if (!otherDivs.length){
-    alert("No other exercise is open in this workout yet to pair with.");
-    skipToNormal();
-    return;
-  }
-  const dialog = document.createElement("dialog");
-  dialog.id = "supersetprompt";
-  const title = document.createElement("p");
-  title.textContent = "Pair with another exercise";
-  dialog.append(title);
-  const exerciseSelect = document.createElement("select");
-  otherDivs.forEach(div => {
-    const opt = document.createElement("option");
-    opt.value = div.id;
-    opt.textContent = exerciseDB()[div.id]?.name || div.id;
-    exerciseSelect.append(opt);
-  });
-  dialog.append(exerciseSelect);
-  const altLabel = document.createElement("label");
-  const altCheckbox = document.createElement("input");
-  altCheckbox.type = "checkbox";
-  altLabel.append(altCheckbox, document.createTextNode(" Alternating sets (pair every corresponding set)"));
-  dialog.append(altLabel);
-  const setSelect = document.createElement("select");
-  dialog.append(setSelect);
-  const populateSetOptions = () => {
-    const otherSetCount = document.querySelectorAll(`#${exerciseSelect.value} > span[id^="line"]`).length;
-    setSelect.replaceChildren();
-    for (let s=0; s<otherSetCount; s++){
-      const opt = document.createElement("option");
-      opt.value = s;
-      opt.textContent = `Set ${s}`;
-      setSelect.append(opt);
+    if (!restSelect) return;
+    const next = lines[k+1];
+    if (!next){
+      restSelect.value = "";
+      restSelect.disabled = true;
+      [...restSelect.options].forEach(opt => opt.disabled = false);
+      return;
     }
-  };
-  populateSetOptions();
-  exerciseSelect.addEventListener("change", populateSetOptions);
-  altCheckbox.addEventListener("change", () => { setSelect.disabled = altCheckbox.checked; });
-  const pairBtn = document.createElement("button");
-  pairBtn.type = "button";
-  pairBtn.textContent = "Pair";
-  pairBtn.addEventListener("click", () => {
-    const otherEl = findExerciseEl(exerciseSelect.value); // only a key here -- it's a dropdown selection, not a clicked element
-    if (altCheckbox.checked) pairAlternatingSets(exerciseEl, otherEl);
-    else pairSingleSet(exerciseEl, i, otherEl, parseInt(setSelect.value));
-    dialog.close();
-    dialog.remove();
+    restSelect.disabled = false;
+    const quick = isQuickSetType(getSetType(next));
+    [...restSelect.options].forEach(opt => opt.disabled = quick && !isQuickRest(opt.value));
+    if (quick && (!isQuickRest(restSelect.value) || restSelect.value === "")) restSelect.value = "-";
   });
-  const cancelBtn = document.createElement("button");
-  cancelBtn.type = "button";
-  cancelBtn.textContent = "Cancel";
-  cancelBtn.addEventListener("click", () => {
-    skipToNormal();
-    dialog.close();
-    dialog.remove();
-  });
-  const actions = document.createElement("div");
-  actions.className = "supersetprompt-actions";
-  actions.append(pairBtn, cancelBtn);
-  dialog.append(actions);
-  document.body.append(dialog);
-  dialog.showModal();
 }
-// Cycles through Warmup -> Drop set -> Rest-pause -> Superset -> Normal
-// each tap. The click already says exactly what was meant, so everything
-// about THIS element -- its dataset.setType, its own color, its own
-// Rest/RIR -- is assigned directly, right here, on the clicked element
-// (btn) and its own parent row's children. No other function decides
-// any of that. renumberSets is called afterward only for the NUMBER
-// (which genuinely needs the whole exercise, since it depends on
-// whichever other sets are warmup/rest-pause) -- it never touches color.
-const SET_TYPE_CYCLE = ["normal","warmup","dropset","restpause","superset"];
-function cycleSetTypeState(event, exerciseKey){
+function refreshExercise(exerciseEl){
+  renumberSets(exerciseEl);
+  refreshRestAvailability(exerciseEl);
+}
+function cycleSetType(event, exerciseKey){
   event.stopPropagation();
-  if (exerciseDB()[exerciseKey]?.type === "isometric") return; // Effort/TUT-first rows don't participate
-  const btn = event.target;
-  const lineEl = btn.parentElement;
-  const exerciseEl = lineEl.parentElement; // the clicked element's own row's parent -- not a key lookup (see findExerciseEl for why that matters)
-  const i = btn.name.match(/\d+$/)[0];
-  // Indexed, not closest()+querySelector -- same fixed child order
-  // content() always generates (setnum,reps,repX,weight,BWspan,rest,tut,
-  // rir,superset,remove); btn's own direct parent IS the row.
-  const restSelect = lineEl.children[5];
-  const rirSelect = lineEl.children[7];
-  const current = btn.dataset.setType || "normal";
-  let next = SET_TYPE_CYCLE[(SET_TYPE_CYCLE.indexOf(current)+1) % SET_TYPE_CYCLE.length];
-  // Rest-pause is invalid for the first working set in the exercise --
-  // skip straight past it to Superset instead of landing on a state
-  // that doesn't mean anything here (same "any failure skips forward,
-  // never stays put" rule Superset's own popup failure already follows).
-  if (next === "restpause" && isFirstWorkingSet(exerciseEl, i)){
-    next = SET_TYPE_CYCLE[(SET_TYPE_CYCLE.indexOf(next)+1) % SET_TYPE_CYCLE.length];
-  }
-  if (current === "superset") unpairSuperset(exerciseEl, i);
-  switch (next){
-    case "warmup":
-      // Reset to the neutral placeholder first, THEN this case's own
-      // value -- otherwise a value left over from the PREVIOUS tap (e.g.
-      // Rest still at "-" from one click ago, when this tap moves to
-      // Warmup) would make a later manual Rest/RIR edit's own
-      // auto-classify pass disagree with what's being set here.
-      restSelect.value = "Rest";
-      // Lowest value that actually satisfies isWarmupSet's own rule
-      // (RIR >= WARMUP_RIR_THRESHOLD, currently 5) -- not an arbitrary
-      // pick above it.
-      rirSelect.value = `${WARMUP_RIR_THRESHOLD}.0`;
-      btn.dataset.setType = "warmup";
-      btn.dataset.typeSource = "manual";
-      colorSetnum(btn, "warmup");
-      break;
-    case "dropset":
-      rirSelect.value = "RIR";
-      restSelect.value = "-";
-      btn.dataset.setType = "dropset";
-      btn.dataset.typeSource = "manual";
-      colorSetnum(btn, "dropset");
-      break;
-    case "restpause":
-      // Lowest value that satisfies classifySetType's own rule for this
-      // (0 < secs < 15) -- "0" itself is the dropset sentinel "-", so 1
-      // is the actual floor.
-      restSelect.value = "1Sec";
-      rirSelect.value = "-";
-      btn.dataset.setType = "restpause";
-      btn.dataset.typeSource = "manual";
-      colorSetnum(btn, "restpause");
-      break;
-    case "superset":
-      // Superset defines no Rest/RIR value of its own -- unlike the other
-      // three, it must NOT touch either field. This is the exercise the
-      // popup was opened FROM, and it stays the "main" side that keeps a
-      // live, user-entered Rest value (that's where the real rest after
-      // BOTH exercises' sets gets logged) -- resetting it here would wipe
-      // out whatever the user had already typed for no reason.
-      btn.dataset.setType = "superset";
-      btn.dataset.typeSource = "manual";
-      colorSetnum(btn, "superset");
-      // Pairing itself happens asynchronously (the popup); if it fails
-      // or is cancelled, openSupersetPopup moves this on to "normal"
-      // itself rather than leaving it stuck on "superset" with nothing
-      // actually paired -- see its own skipToNormal.
-      openSupersetPopup(exerciseKey, i, btn);
-      break;
-    default: // normal
-      restSelect.value = "Rest";
-      rirSelect.value = "RIR";
-      btn.dataset.setType = "normal";
-      // No special classification to protect, so this releases the lock
-      // instead of setting it -- a direct Rest/RIR edit after this point
-      // can still auto-classify the set normally, same as if it had
-      // never been clicked.
-      btn.dataset.typeSource = "auto";
-      colorSetnum(btn, "normal");
-  }
-  renumberSets(exerciseEl); // numbering only -- needs the whole exercise, color above didn't
-  restSelect.dispatchEvent(new Event("change"));
-  rirSelect.dispatchEvent(new Event("change"));
+  if (exerciseDB()[exerciseKey]?.type === "isometric") return;
+  const lineEl = event.currentTarget.parentElement;
+  const exerciseEl = lineEl.parentElement;
+  const lines = getSetLines(exerciseEl);
+  const hasWorkingSetBefore = lines.slice(0, lines.indexOf(lineEl)).some(l => getSetType(l) !== "warmup");
+  let next = getSetType(lineEl);
+  do {
+    next = SET_TYPES[(SET_TYPES.indexOf(next)+1) % SET_TYPES.length];
+  } while (isQuickSetType(next) && !hasWorkingSetBefore);
+  setSetType(lineEl, next);
+  refreshExercise(exerciseEl);
+  // Rest-pause changes the TUT suggestion (every rep counts as grinding).
+  lineEl.children[7].dispatchEvent(new Event("change"));
 }
 // Reads this row's own reps/weight against the just-changed RIR value to
 // pre-fill a suggested TUT (functions.js's suggestTUTSeconds) -- skipped
 // entirely for isometric exercises (Effort isn't RIR, and TUT there is a
 // direct user entry, not something to estimate). Only ever sets an
 // initial value into the existing TUT select; freely overridable
-// afterward like any other field.
-//
-// autoClassify (seedSetTypeFromData) is the AUTO path -- it runs once
-// when a set is repopulated from saved data, and again on any direct
-// Rest/RIR edit, since in both cases there's no button click to say
-// what was meant. It is NOT how cycleSetTypeState's own clicks get
-// their color -- those write dataset.setType directly, see there.
-//
-// applyNow=true only for a BRAND NEW set (addData/button.onclick); false
-// when repopulating an already-saved set (addData's own repopulateValues
-// path), so restoring saved data never silently overwrites the TUT the
-// user actually entered and saved -- the drop-set/rest-pause coloring
-// itself still shows either way, it's just the TUT auto-fill that's
-// creation-only. Drop sets get no RIR/TUT adjustment at all (per the
-// user's own call: a drop set's lighter sets are usually rep-target-
-// driven, not RIR-driven, so each entered RIR is trusted as its own
-// independent value) -- label only.
+// afterward like any other field. applyNow=true only for a BRAND NEW set,
+// so restoring saved data never overwrites the TUT the user saved.
 const wireTUTSuggestion = (rirSelect, weightInput, repsInput, tutSelect, exerciseKey, i, applyNow=false) => {
   if (exerciseDB()[exerciseKey]?.type === "isometric") return;
   const lineEl = rirSelect.parentElement;
-  const exerciseEl = lineEl.parentElement; // the row's own parent -- not a key lookup (see findExerciseEl for why that matters)
-  const setnumEl = lineEl.children[0];
-  const restSelect = lineEl.children[5];
-  const supersetField = lineEl.children[8];
-  // A manual button click (cycleSetTypeState) is a deliberate choice and
-  // stays put -- a LATER edit to Rest/RIR (typing 16 min into Rest on a
-  // set the user already clicked to Rest-pause, say) doesn't get to
-  // silently re-judge and override it, even though that 16 min plainly
-  // isn't a rest-pause value by the auto rule. User input supersedes our
-  // judgement here. Only sets still on "auto" (never clicked, or seeded
-  // fresh from saved data) get re-derived on every field change.
-  const autoClassify = () => {
-    // A locked set's OWN type never changes here, and nothing else in
-    // the exercise changed either -- no renumberSets call belongs on
-    // this branch, it would just recompute numbers that are already
-    // correct.
-    if (setnumEl.dataset.typeSource === "manual") return;
-    let type = seedSetTypeFromData(restSelect.value, rirSelect.value, supersetField.value);
-    // Same rule as cycleSetTypeState's own click path -- a direct Rest/RIR
-    // edit that happens to match the rest-pause pattern still can't mean
-    // anything for the first working set, since there's nothing before it
-    // to continue.
-    if (type === "restpause" && isFirstWorkingSet(exerciseEl, i)) type = "normal";
-    setnumEl.dataset.setType = type;
-    setnumEl.dataset.typeSource = "auto";
-    colorSetnum(setnumEl, type); // direct -- this row's own element, right here
-    renumberSets(exerciseEl);
-  };
   const recompute = () => {
-    autoClassify();
-    const isRestPause = setnumEl.dataset.setType === "restpause";
+    const isRestPause = getSetType(lineEl) === "restpause";
     const reps = parseFloat(repsInput.value) || 0;
     const weight = parseFloat(weightInput.value) || 0;
     const rir = rirSelect.value === "-" ? 0 : parseFloat(rirSelect.value);
@@ -987,12 +668,116 @@ const wireTUTSuggestion = (rirSelect, weightInput, repsInput, tutSelect, exercis
     tutSelect.value = `${seconds.toFixed(1)}Sec`;
   };
   if (applyNow) recompute();
-  else autoClassify(); // repopulate path -- classify from saved data without touching TUT
-  restSelect.addEventListener("change", autoClassify);
   repsInput.addEventListener("change", recompute);
   weightInput.addEventListener("change", recompute);
   rirSelect.addEventListener("change", recompute);
 };
+
+// ---- Exercise groups (superset / circuit) ----
+//
+// Swiping an exercise's header the opposite way to Delete reveals a
+// Superset button; it opens a centered dialog with a checkbox per other
+// exercise in this workout. The exercise it was opened from is the group's
+// owner; every member (owner included) carries data-group=ownerKey on its
+// _container span and saves it as ["group", ownerKey]. A member that isn't
+// the owner can't open its own group dialog (its swipe is locked) until
+// it's unticked. A group containing every exercise in the workout is a
+// circuit; anything smaller is a superset.
+function getExerciseContainers(){
+  return [...selectionListDisplay.querySelectorAll(":scope > span")].filter(c => c.id.endsWith("_container"));
+}
+function containerKey(container){
+  return container.id.replace(/_container$/, "");
+}
+function isGroupLocked(container){
+  return !!container.dataset.group && container.dataset.group !== containerKey(container);
+}
+function refreshGroups(){
+  const containers = getExerciseContainers();
+  const keys = containers.map(containerKey);
+  // Drop memberships whose owner is gone, then owners left with no members.
+  containers.forEach(c => { if (c.dataset.group && !keys.includes(c.dataset.group)) delete c.dataset.group; });
+  containers.forEach(c => {
+    const key = containerKey(c);
+    if (c.dataset.group === key && !containers.some(o => o !== c && o.dataset.group === key)) delete c.dataset.group;
+  });
+  containers.forEach(c => {
+    c.classList.toggle("grouped", !!c.dataset.group);
+    const groupBtn = c.querySelector(":scope > .group-btn");
+    if (!groupBtn) return;
+    const key = containerKey(c);
+    const members = containers.filter(o => o.dataset.group === key);
+    groupBtn.textContent = members.length && members.length === containers.length ? "Circuit" : "Superset";
+  });
+}
+// Group memberships saved with a template/workout, re-applied to the
+// containers just created for them (never to ones already on screen,
+// whose grouping the user may have changed this session).
+function applySavedGroups(templateData, containers){
+  if (!templateData) return;
+  containers.forEach(c => {
+    const group = templateData[containerKey(c)]?.find?.(([k]) => k === "group")?.[1];
+    if (group) c.dataset.group = group;
+  });
+}
+function closeSwipe(container){
+  const elm = container.querySelector(":scope > custom-option-element");
+  container.querySelectorAll(":scope > button").forEach(b => { b.style.width = "0px"; b.style.fontSize = "0px"; });
+  if (elm) elm.style.width = "";
+}
+function openGroupDialog(event){
+  event.stopPropagation();
+  const ownerContainer = event.currentTarget.parentElement;
+  const ownerKey = containerKey(ownerContainer);
+  const others = getExerciseContainers().filter(c => c !== ownerContainer);
+  closeSwipe(ownerContainer);
+  if (!others.length){
+    alert("Add another exercise to this workout to make a superset.");
+    return;
+  }
+  const dialog = document.createElement("dialog");
+  dialog.id = "groupprompt";
+  const title = document.createElement("p");
+  title.textContent = `Superset / circuit with ${exerciseDB()[ownerKey]?.name || ownerKey}`;
+  dialog.append(title);
+  const checkboxes = others.map(c => {
+    const key = containerKey(c);
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = c.dataset.group === ownerKey;
+    // Already in (or owning) a different group -- untick it there first.
+    box.disabled = !!c.dataset.group && c.dataset.group !== ownerKey;
+    label.append(box, document.createTextNode(` ${exerciseDB()[key]?.name || key}${box.disabled ? " (in another group)" : ""}`));
+    dialog.append(label);
+    return [c, box];
+  });
+  const actions = document.createElement("div");
+  actions.className = "groupprompt-actions";
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.textContent = "Save";
+  saveBtn.addEventListener("click", () => {
+    checkboxes.forEach(([c, box]) => {
+      if (box.disabled) return;
+      if (box.checked){ c.dataset.group = ownerKey; closeSwipe(c); }
+      else if (c.dataset.group === ownerKey) delete c.dataset.group;
+    });
+    if (checkboxes.some(([c]) => c.dataset.group === ownerKey)) ownerContainer.dataset.group = ownerKey;
+    else delete ownerContainer.dataset.group;
+    refreshGroups();
+    dialog.close();
+    dialog.remove();
+  });
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.textContent = "Cancel";
+  cancelBtn.addEventListener("click", () => { dialog.close(); dialog.remove(); });
+  actions.append(saveBtn, cancelBtn);
+  dialog.append(actions);
+  document.body.append(dialog);
+  dialog.showModal();
+}
 const addData = async (event) => {
   event.stopPropagation();
   await ensureWeightSettings();
@@ -1012,6 +797,7 @@ const addData = async (event) => {
     button.previousElementSibling.children[4].lastElementChild.addEventListener("click",(e)=>typeMultiple(e));
     autoAssignMultiple(button.previousElementSibling.children[4].lastElementChild.lastElementChild, button.previousElementSibling.children[2].lastElementChild,template.id);
     wireTUTSuggestion(button.previousElementSibling.children[7], button.previousElementSibling.children[3], button.previousElementSibling.children[1], button.previousElementSibling.children[6], template.id, i, true);
+    refreshExercise(template);
   }
   button.onclick = (e)=>{
     const referenceNode = e.target.parentElement ;
@@ -1028,14 +814,11 @@ const addData = async (event) => {
     // if (childNum > 1){button.previousElementSibling.lastElementChild.disabled = false}
     const nextdecendents = decendents(referenceNode.querySelector(`#line${(childNum)}`),0,`setnum${(childNum)}`);
     nextdecendents[0].forEach((el,i) => {let pastEl = firstdecendents[0][i]; if (!pastEl){el.disabled=false} else {if (pastEl.disabled){el.disabled=true} ; pastEl.value ? el.value = pastEl.value : el.lastElementChild?.textContent?.length === 1 ?  el.lastElementChild.textContent =  pastEl.lastElementChild.textContent : el.lastElementChild?.textContent?.length > 1 ?  el.lastElementChild.lastElementChild.textContent =  pastEl.lastElementChild.lastElementChild.textContent : ""}} );
-    // The copy-forward loop above blindly copies the first set's own
-    // value into whatever lands at the same position in a new set --
-    // which, now that superset{i} sits where this loop expects a plain
-    // field, would make a brand new set silently inherit the FIRST set's
-    // superset pairing. A new set is never paired with anything until the
-    // user explicitly cycles it there.
-    const newSupersetField = referenceNode.querySelector(`[name="superset${childNum}"]`);
-    if (newSupersetField) newSupersetField.value = "";
+    // The copy-forward loop above copies the first set's values into the
+    // new row position by position -- a new set starts as a normal set,
+    // not whatever type the first set happens to be.
+    setSetType(referenceNode.querySelector(`#line${childNum}`), "normal");
+    refreshExercise(referenceNode);
   };
   button.textContent = "Add Set"
   let container = document.getElementById(`${event.target.id}_container`);
@@ -1053,41 +836,55 @@ const SWIPE_REVEAL_FRACTION = 0.2;
 const SWIPE_SNAP_THRESHOLD = 0.4;
 const SWIPE_TRANSITION = "width 0.18s ease-out";
 
+// One signed offset drives both sides of the header: positive = Delete
+// revealed on the right (finger moving left), negative = the Superset
+// button revealed on the left (finger moving right). An exercise that's a
+// member of another exercise's group can't open its own (isGroupLocked).
 const dragAction = (event) => {
   event.preventDefault();
   event.stopPropagation();
   const elm = event.target;
   const delBtn = elm.nextElementSibling;
+  const groupBtn = elm.previousElementSibling;
   const parentWidth = elm.parentElement.getBoundingClientRect().width;
   const revealWidth = parentWidth * SWIPE_REVEAL_FRACTION;
-  // Start from whatever width the row is already at (mid-swipe re-grab, or
-  // already-open from a previous swipe) rather than assuming closed, so a
-  // second swipe on an already-open row doesn't jump.
-  let btnWidth = delBtn.getBoundingClientRect().width;
+  const minOffset = groupBtn && !isGroupLocked(elm.parentElement) ? -revealWidth : 0;
+  // Start from wherever the row already is (mid-swipe re-grab, or already
+  // open from a previous swipe) rather than assuming closed, so a second
+  // swipe on an already-open row doesn't jump.
+  let offset = delBtn.getBoundingClientRect().width - (groupBtn?.getBoundingClientRect().width || 0);
   const fullFont = 1.25 * parseFloat(getComputedStyle(document.documentElement).fontSize);
-  // No transition while actively dragging -- it fights 1:1 finger tracking,
-  // producing exactly the laggy/clunky feel being fixed here. Transition is
-  // reserved for the deliberate snap-open/snap-closed on release below.
+  const buttons = [delBtn, groupBtn].filter(Boolean);
+  // No transition while actively dragging -- it fights 1:1 finger tracking.
+  // Transition is reserved for the snap-open/snap-closed on release below.
   elm.style.transition = "none";
-  delBtn.style.transition = "none";
+  buttons.forEach(b => b.style.transition = "none");
+
+  const render = () => {
+    const del = Math.max(0, offset), grp = Math.max(0, -offset);
+    delBtn.style.width = `${del}px`;
+    delBtn.style.fontSize = `${(del / revealWidth) * fullFont}px`;
+    if (groupBtn){
+      groupBtn.style.width = `${grp}px`;
+      groupBtn.style.fontSize = `${(grp / revealWidth) * fullFont * 0.7}px`;
+    }
+    elm.style.width = `${parentWidth - Math.abs(offset)}px`;
+  };
 
   const onmove = (moveEvent) => {
-    btnWidth = Math.max(0, Math.min(revealWidth, btnWidth - moveEvent.movementX));
-    delBtn.style.width = `${btnWidth}px`;
-    delBtn.style.fontSize = `${(btnWidth / revealWidth) * fullFont}px`;
-    elm.style.width = `${parentWidth - btnWidth}px`;
+    offset = Math.max(minOffset, Math.min(revealWidth, offset - moveEvent.movementX));
+    render();
   };
 
   const onEnd = () => {
     elm.removeEventListener("pointermove", onmove);
     elm.removeEventListener("pointerup", onEnd);
     elm.removeEventListener("pointercancel", onEnd);
-    const openEnough = btnWidth > revealWidth * SWIPE_SNAP_THRESHOLD;
+    const threshold = revealWidth * SWIPE_SNAP_THRESHOLD;
+    offset = offset > threshold ? revealWidth : offset < -threshold ? -revealWidth : 0;
     elm.style.transition = SWIPE_TRANSITION;
-    delBtn.style.transition = SWIPE_TRANSITION;
-    delBtn.style.width = openEnough ? `${revealWidth}px` : "0px";
-    delBtn.style.fontSize = openEnough ? `${fullFont}px` : "0px";
-    elm.style.width = openEnough ? `${parentWidth - revealWidth}px` : `${parentWidth}px`;
+    buttons.forEach(b => b.style.transition = SWIPE_TRANSITION);
+    render();
   };
 
   elm.addEventListener("pointermove", onmove);
@@ -1131,7 +928,7 @@ const removeSet = (event, parent) => {
   // div up by key instead, safe here since this selector (unlike a bare
   // getElementById) requires the match to be a direct child of
   // #selectionlistdisplay, which only the exercise's own sets div is.
-  renumberSets(findExerciseEl(parent)); // color's untouched by a removal -- only numbering needs recomputing here
+  refreshExercise(findExerciseEl(parent)); // numbering, and which set is now last (its rest goes disabled)
 }
 
 function removeSelectedExercise(event){
@@ -1145,6 +942,7 @@ function removeSelectedExercise(event){
     exerciseList.querySelector(`#${id}`).shadowRoot.children[`${id}`].classList.remove("indent");
   }
   userInputArea ? userInputArea.remove() : "";
+  refreshGroups(); // removing an owner dissolves its group; a lone owner left behind is cleared
   if (!selectionListDisplay.childElementCount) {
     switchListsDisp()
   };
@@ -1180,6 +978,16 @@ function calculateField(AoA,filter,mainF,transform){
 
 
 function getStats(array,exports,lineElms,isIsometric=false){
+  // The last physical set's rest is disabled and blank (nothing comes after
+  // it -- see refreshRestAvailability), so it's left out of avgRest.
+  // Identified before merging/excluding, which can drop that row.
+  const setIndices = array.filter(([k]) => /^setnum\d+$/.test(k)).map(([k]) => Number(k.slice(6)));
+  const lastRestKey = setIndices.length ? `rest${Math.max(...setIndices)}` : null;
+  array = array.filter(([k]) => k !== lastRestKey);
+  // Any other blank rest is a set the user hasn't filled in yet -- checked
+  // before warmup/rest-pause rows are dropped below, since the rest after
+  // those is still real time between sets.
+  const restMissing = array.some(([k,v]) => /^rest\d+$/.test(k) && v === "");
   if (!isIsometric){
     array = mergeRestPauseSets(array);
     array = excludeWarmupSets(array);
@@ -1220,7 +1028,7 @@ function getStats(array,exports,lineElms,isIsometric=false){
     totalWeight,
     totalVol,
     avgRIR: calculateField(array,exports[3],reducer,getValuesfromInputs)("average"),
-    avgRest: calculateField(array,exports[4],reducer,getValuesfromInputs)("average"),
+    avgRest: restMissing ? "error" : calculateField(array,exports[4],reducer,getValuesfromInputs)("average"),
     avgTUT: calculateField(array,exports[5],reducer,getValuesfromInputs)("average"),
   };
 }
@@ -1272,16 +1080,9 @@ function repopulateValues(arr,elem,refElem){
   // autoAssignMultiple(refElem.previousElementSibling.children[4].lastElementChild.lastElementChild, refElem.previousElementSibling.children[2].lastElementChild, elem.id);
   refElem.previousElementSibling.children[2].lastElementChild.textContent = repX;
   refElem.previousElementSibling.children[4].lastElementChild.lastElementChild.textContent = wtX;
-  // ?.[1] ?? "" -- a workout saved before the superset hidden field
-  // existed has no "superset0" entry at all; a bare [1] on find()'s
-  // undefined would throw and break opening every pre-existing workout.
+  // ?.[1] ?? "" -- a field this saved data doesn't have yet would
+  // otherwise throw on find()'s undefined.
   children.forEach(el => el.value = arr.find(([n,v]) => n===el.name)?.[1] ?? "");
-  // wireTUTSuggestion AFTER the real saved values are set above, not
-  // before -- its own classification read (applyLabel) runs synchronously
-  // at call time, so calling it while rest/rir still held their blank
-  // placeholder meant a repopulated set's drop-set/rest-pause/warmup
-  // coloring never showed until some later live edit happened to trigger
-  // a change event.
   wireTUTSuggestion(refElem.previousElementSibling.children[7], refElem.previousElementSibling.children[3], refElem.previousElementSibling.children[1], refElem.previousElementSibling.children[6], elem.id, 0);
   for (let i = 1; i<sets.length; i++){
     refElem.insertAdjacentHTML("beforebegin",content(i,elem.id));
@@ -1297,6 +1098,10 @@ function repopulateValues(arr,elem,refElem){
     children.forEach(el => el.value = arr.find(([n,v]) => n===el.name)?.[1] ?? "");
     wireTUTSuggestion(refElem.previousElementSibling.children[7], refElem.previousElementSibling.children[3], refElem.previousElementSibling.children[1], refElem.previousElementSibling.children[6], elem.id, i);
   }
+  // The value loop above restores each toggle's saved settype{i}; its
+  // visible label is synced here, then numbering/rest availability.
+  getSetLines(elem).forEach(lineEl => setSetType(lineEl, getSetType(lineEl)));
+  refreshExercise(elem);
 }
 
 function handleSearch(e){

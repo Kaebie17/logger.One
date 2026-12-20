@@ -267,7 +267,7 @@ function getSetIndices(tuples){
 // exercises.js's own removeSet renumbers the full editor, since the rest
 // of the app (setCount/repCount, getStats's per-index lookups) assumes
 // set numbers stay contiguous, not just however they first got assigned.
-const SET_FIELD_RE = /^(setnum|reps|weight|rest|tut|rir)(\d+)$/;
+const SET_FIELD_RE = /^(setnum|reps|weight|rest|tut|rir|settype)(\d+)$/;
 function removeSetFromTuples(tuples, removeIdx){
     for (let idx = tuples.length-1; idx >= 0; idx--){
         const m = tuples[idx][0].match(SET_FIELD_RE);
@@ -644,9 +644,11 @@ function openQuickLogPopup(program){
             workoutUnit: unit,
         });
         await window.LoggerDB.saveWorkoutLog(Array.from(entryMap));
-        // Same today-vs-backdated gate logworkout.js's saveWorkoutFunction
-        // uses -- a backdated entry shouldn't spike CURRENT muscle soreness.
-        if (daysAgo === 0) await applyWorkoutToMuscleSoreness(workoutExercises);
+        // Soreness decays from the workout's actual end time; old backdated
+        // entries are skipped inside applyWorkoutToMuscleSoreness itself.
+        const endedAt = selectedDate();
+        endedAt.setHours(0, startMinutes + durationMinutes, 0, 0);
+        await applyWorkoutToMuscleSoreness(workoutExercises, endedAt.getTime());
 
         closeDialog();
         document.location.reload();
