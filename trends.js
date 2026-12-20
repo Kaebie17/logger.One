@@ -67,6 +67,9 @@ const statsByChunk = (stat,chunk,index = currentIndex) => {
     }
     else if (chunk === "weekly"){
         xAxisLabelArr = weeklyDates.map((ar,i) => {
+            // Label the full 7-day week, so the week in progress isn't named by today.
+            const first = parseLocaleDate(ar[0]);
+            ar = Array.from({length: 7}, (_,k) => new Date(first.getFullYear(), first.getMonth(), first.getDate()+k).toLocaleDateString());
             let lInx = ar.length-1;
             let sd = parseLocaleDate(ar[0]);
             let ed = parseLocaleDate(ar[lInx]);
