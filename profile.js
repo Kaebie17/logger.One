@@ -290,8 +290,10 @@ function getMuscleElements(name){
     return [...container.querySelectorAll(`[data-name="${CSS.escape(name)}"]`)];
 }
 
+// By SVG data-name -- see functions.js's shapeSorenessTier for shapes that
+// cover more than one stored muscle (the back traps/rhomboids shape).
 function currentMuscleTier(name){
-    return decayedTier((window.muscleSorenessData || {})[name], Date.now(), name);
+    return shapeSorenessTier(name);
 }
 
 // Colors every element sharing this data-name, in BOTH views -- some
@@ -316,10 +318,15 @@ async function adjustMuscleTier(name, delta){
     // Was TIER_COLORS.length - 1 (capped manual adjustment at tier 4, one
     // short of the workout-driven path's max of 5, TIER_COLORS.length) --
     // now that both paths share one stored value, they need the same cap.
-    const current = decayedTier(data[name], Date.now(), name);
+    // Stored under the muscle this shape stands for -- tapping the back
+    // traps/rhomboids shape adjusts rhomboids, so the front traps stay put.
+    const key = sorenessManualKey(name);
+    const current = currentMuscleTier(name);
     const next = Math.max(0, Math.min(TIER_COLORS.length, current + delta));
-    if (next === 0) delete data[name]; else data[name] = {tier: next, lastUpdated: Date.now()};
-    paintMuscle(name);
+    if (next === 0) delete data[key]; else data[key] = {tier: next, lastUpdated: Date.now()};
+    // Every shape, not just this one -- changing front traps also changes
+    // what the back traps/rhomboids shape shows.
+    paintAllMuscles();
     await window.LoggerDB.saveMuscleSoreness(data);
 }
 

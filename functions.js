@@ -984,12 +984,41 @@ function decayedTier(record, now = Date.now(), muscle){
     return Math.max(0, Math.min(TIER_COLORS.length, Math.ceil(remaining)));
 }
 
+// SVG shapes whose data-name covers more than one stored muscle show the
+// highest of them. The back view's traps/rhomboids shape covers mid/lower
+// traps AND rhomboids, so either kind of work colors it; the front view's
+// "traps" shape is upper traps only, so it reads traps alone and rhomboid
+// work never colors it.
+const SORENESS_SHAPE_SOURCES = {"traps/rhomboids": ["traps", "rhomboids"]};
+// Manual +/- on a combined shape adjusts the muscle only that shape shows
+// -- the back traps/rhomboids shape adjusts rhomboids, leaving the front
+// traps untouched.
+const SORENESS_SHAPE_MANUAL_KEY = {"traps/rhomboids": "rhomboids"};
+function shapeSorenessTier(dataName, data = window.muscleSorenessData || {}, now = Date.now()){
+    const sources = SORENESS_SHAPE_SOURCES[dataName] || [dataName];
+    return Math.max(0, ...sources.map(muscle => decayedTier(data[muscle], now, muscle)));
+}
+function sorenessManualKey(dataName){
+    return SORENESS_SHAPE_MANUAL_KEY[dataName] || dataName;
+}
+// Until v3.2 workouts stored traps (and the old "rhomboids" mover name)
+// under the back shape's own "traps/rhomboids" label. That soreness came
+// from traps work, so it moves to "traps" -- keeping whichever record
+// currently shows higher if both exist. Returns true if anything changed.
+function migrateTrapsSorenessKey(data, now = Date.now()){
+    const old = data["traps/rhomboids"];
+    if (!old) return false;
+    if (!data.traps || decayedTier(old, now, "traps") > decayedTier(data.traps, now, "traps")) data.traps = old;
+    delete data["traps/rhomboids"];
+    return true;
+}
+
 // Distributes ONE workout's own volume across each exercise's mover
 // muscles (["targets", [primary,secondary,tertiary,quaternary,quinary]])
 // at fixed weights 65/25/5/3/2%, as a percentage of that workout's own
-// total volume. Same weighting/mover-name normalization (dehyphenate,
-// traps+rhomboids merge) index.js's recentWorkouts uses for its separate
-// 7-day rolling Red-Zone/stats calculation -- but scoped to exactly one
+// total volume. Same weighting and dehyphenating index.js's recentWorkouts
+// uses for its separate 7-day rolling Red-Zone/stats calculation (which,
+// unlike this, still merges traps+rhomboids) -- but scoped to exactly one
 // workout, with no dependency on any muscle SVG being present in the DOM
 // (this runs at workout-save time; logworkout.html has no muscle map at
 // all).
@@ -997,8 +1026,9 @@ function computeWorkoutMuscleVolumePercents(workoutExercises){
     const percents = new Map();
     const addContribution = (muscle, amount) => {
         if (!muscle) return;
+        // traps and rhomboids stay separate -- see SORENESS_SHAPE_SOURCES
+        // for how the map's shapes read them.
         muscle = muscle.replace("-", "");
-        if (muscle === "traps" || muscle === "rhomboids") muscle = "traps/rhomboids";
         percents.set(muscle, (percents.get(muscle) || 0) + amount);
     };
     const entries = Object.values(workoutExercises);
@@ -1263,6 +1293,7 @@ async function migrateMuscleSorenessTimestamps(db, data){
         if (normalized !== rec) changed = true;
         return [muscle, normalized];
     }));
+    if (migrateTrapsSorenessKey(migrated, now)) changed = true;
     if (changed) await saveMuscleSoreness(db, migrated);
     return migrated;
 }
@@ -1400,6 +1431,25 @@ function parseLocaleDateTime(dateStr, timeStr){
     }
     d.setHours(hh, mm, ss, 0);
     return d;
+}
+
+// Display formatting for every number the app shows: at most 1 decimal
+// place, and a whole number shows without one (12.0 -> "12", 12.46 ->
+// "12.5"). Display only -- stored values keep their full precision.
+// Non-numbers pass through unchanged.
+function fmtNum(n){
+    if (n === null || n === undefined || typeof n === "boolean") return n;
+    if (typeof n === "string" && !/^\s*-?\d*\.?\d+\s*$/.test(n)) return n;
+    const x = Number(n);
+    if (!Number.isFinite(x)) return n;
+    return String(Math.round(x * 10) / 10);
+}
+// Same rule applied to every decimal number inside a string -- "30.0Sec"
+// -> "30Sec", "2.0" -> "2", "1234.5678 kg" -> "1234.6 kg" -- leaving
+// whole numbers and other text alone.
+function fmtText(s){
+    if (typeof s === "number") return fmtNum(s);
+    return String(s ?? "").replace(/-?\d+\.\d+/g, m => fmtNum(Number(m)));
 }
 
 // A workout Map key is "<localeDate> <H:MM:SS AM/PM>" (see logworkout.js:
@@ -1996,6 +2046,7 @@ async function initApp(){
         // normalization applied here directly instead.
         const rawSoreness = localStorage?.muscleSoreness ? JSON.parse(localStorage.muscleSoreness) : {};
         window.muscleSorenessData = Object.fromEntries(Object.entries(rawSoreness).map(([muscle, rec]) => [muscle, normalizeMuscleSorenessRecord(rec)]));
+        migrateTrapsSorenessKey(window.muscleSorenessData);
         window.customExercisesData = localStorage?.customExercises ? JSON.parse(localStorage.customExercises) : {};
     }
     checkLastWorkoutSystemicFatigue();

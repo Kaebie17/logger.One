@@ -123,7 +123,7 @@ const labelStatArr1RM = Object.entries(partsObject).map(([part,groups]) => {
     // RIR is a manually-entered, uncapped number, not a fixed 0-10 scale --
     // clamping at 0 keeps an unusually high logged RIR from producing a
     // negative chart value instead of just flooring out at "not intense".
-    Math.max(0, 10-avg).toFixed(2)*1]);
+    Math.round(Math.max(0, 10-avg)*10)/10]);
 partsMap = new Map();
 const labelStatArrIntensity = Object.entries(partsObject).map(([part,groups]) => {let arr = groups.map(target => d.byTarget(target).map(a =>{ return Object.keys(a[1]).map(k => (allExercises[k]["technicality"]*1 + allExercises[k]["fatigue"]*1 + d.get(a[0])["workoutIntensity"]*1)/3)}).flat()) ; let flatArr = arr.flat(); return [part, flatArr.length? (flatArr.reduce(trueAverage)).toFixed(1)*1 : 0]});
 partsMap = new Map();

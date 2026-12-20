@@ -446,7 +446,10 @@ const timeOptions = (i,id,name,string,loops,placeholder,step) => {
   let increment = step ? parseFloat((1/step).toFixed(1)) : 1 ;
   for(j=0; j<loops ; j+=increment) {
     let value = (j===0) ? "-" : `${j.toFixed(1)} ${string}` ;
-    option += `<option value="${value.replace(" ","")}">${value}</option>`
+    // Label rounded for display (2.0 -> 2); the stored value keeps its
+    // original "2.0Sec"-style format so saved data still matches.
+    const label = (j===0) ? "-" : `${fmtNum(j)} ${string}`.trim();
+    option += `<option value="${value.replace(" ","")}">${label}</option>`
   }  
   const elem = `<select id="${id}${placeholder}${i}" name="${name}">${option}</select>`;
   return elem;
@@ -466,7 +469,7 @@ const timeOptions = (i,id,name,string,loops,placeholder,step) => {
 const restOptions = (i,parent) => {
   let option = `<option value="">Rest</option><option value="-">-</option>`;
   for (let s=1; s<60; s++) option += `<option value="${s}Sec">${s} Sec</option>`;
-  for (let j=0.5; j<120; j+=0.5) option += `<option value="${j.toFixed(1)}Min">${j.toFixed(1)} Min</option>`;
+  for (let j=0.5; j<120; j+=0.5) option += `<option value="${j.toFixed(1)}Min">${fmtNum(j)} Min</option>`;
   return `<select id="${parent}Rest${i}" name="rest${i}">${option}</select>`;
 }
 

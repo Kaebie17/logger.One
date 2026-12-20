@@ -90,8 +90,8 @@ liftHighlights.firstElementChild.addEventListener("click",enableScroll)
 liftHighlights.lastElementChild.addEventListener("click",enableScroll)
 monthlyHighlights.firstElementChild.nextElementSibling.lastElementChild.firstElementChild.textContent = currentMonthWorkouts.length;
 monthlyHighlights.firstElementChild.nextElementSibling.lastElementChild.lastElementChild.textContent = pastMonthWorkouts.length;
-liftHighlights.firstElementChild.nextElementSibling.lastElementChild.firstElementChild.textContent = findHighlight(currentMonthWorkouts,"bestlifts")?.[0] || "-";
-liftHighlights.firstElementChild.nextElementSibling.lastElementChild.lastElementChild.textContent = findHighlight(pastMonthWorkouts,"bestlifts")?.[1] || "-";
+liftHighlights.firstElementChild.nextElementSibling.lastElementChild.firstElementChild.textContent = fmtText(findHighlight(currentMonthWorkouts,"bestlifts")?.[0] || "-");
+liftHighlights.firstElementChild.nextElementSibling.lastElementChild.lastElementChild.textContent = fmtText(findHighlight(pastMonthWorkouts,"bestlifts")?.[1] || "-");
 function recentWorkouts(object){
     const keys = Array.from(object.keys());
     const dates = keys.filter(key => parseWorkoutKey(key) > new Date(date.getTime() - 7*24*60*60*1000) )
@@ -137,7 +137,9 @@ function renderMuscleSorenessMap(){
     const now = Date.now();
     // Matches the old rgbValues call site's own selector (document.querySelectorAll(`svg [data-name='${key}']`))
     // rather than assuming svgContainer is the SVGs' direct container.
-    document.querySelectorAll("svg [data-name]").forEach(el => applyTierColor(el, decayedTier(data[el.dataset.name], now, el.dataset.name)));
+    // shapeSorenessTier: the back traps/rhomboids shape reads traps OR
+    // rhomboids; the front traps shape reads traps only.
+    document.querySelectorAll("svg [data-name]").forEach(el => applyTierColor(el, shapeSorenessTier(el.dataset.name, data, now)));
 }
 
 function createTemplateItem(program,cover){
@@ -763,8 +765,8 @@ function enableScroll(e){
         i++ ; 
         i = i > l ? 0 : i ;
         e.target.previousElementSibling.firstElementChild.textContent = bool ? monthlyHighlightArray[i][0] : liftHighlightArray[i][0];
-        e.target.previousElementSibling.lastElementChild.firstElementChild.textContent = bool ? monthlyHighlightArray[i][1] : liftHighlightArray[i][1];
-        e.target.previousElementSibling.lastElementChild.lastElementChild.textContent = bool ? monthlyHighlightArray[i][2] : liftHighlightArray[i][2];
+        e.target.previousElementSibling.lastElementChild.firstElementChild.textContent = fmtText(bool ? monthlyHighlightArray[i][1] : liftHighlightArray[i][1]);
+        e.target.previousElementSibling.lastElementChild.lastElementChild.textContent = fmtText(bool ? monthlyHighlightArray[i][2] : liftHighlightArray[i][2]);
         if (!bool) e.target.previousElementSibling.lastElementChild.firstElementChild.classList.toggle("stat-number-value", i===4 || i===5);
         bool ? monthlyScroll=i : liftsScroll=i;
     }
@@ -772,8 +774,8 @@ function enableScroll(e){
         i-- ; 
         i = i < 0 ? l : i ;
         e.target.nextElementSibling.firstElementChild.textContent = bool ? monthlyHighlightArray[i][0] : liftHighlightArray[i][0];
-        e.target.nextElementSibling.lastElementChild.firstElementChild.textContent = bool ? monthlyHighlightArray[i][1] : liftHighlightArray[i][1];
-        e.target.nextElementSibling.lastElementChild.lastElementChild.textContent = bool ? monthlyHighlightArray[i][2] : liftHighlightArray[i][2];
+        e.target.nextElementSibling.lastElementChild.firstElementChild.textContent = fmtText(bool ? monthlyHighlightArray[i][1] : liftHighlightArray[i][1]);
+        e.target.nextElementSibling.lastElementChild.lastElementChild.textContent = fmtText(bool ? monthlyHighlightArray[i][2] : liftHighlightArray[i][2]);
         if (!bool) e.target.nextElementSibling.lastElementChild.firstElementChild.classList.toggle("stat-number-value", i===4 || i===5);
         bool ? monthlyScroll=i : liftsScroll=i;
     }
@@ -817,7 +819,6 @@ function findHighlight(array,result){
         return temp.deload.flat().length > 3 ? temp.deload.flat().length : 0;
     }
     if (result === "intensity" || result === "efficiency" ){
-        debugger
         let twoMonthsBeforeVols = dataInterface.getStat("vol",twoMonthsBeforeWorkouts,arr=>arr,arr=>arr.map(e=>e[1]));
         let volumesPast = dataInterface.getStat("vol",pastMonthWorkouts,arr=>arr,arr=>arr.map(e=>e[1])) ;
         let volumesNow = dataInterface.getStat("vol",currentMonthWorkouts,arr=>arr,arr=>arr.map(e=>e[1]));
@@ -828,11 +829,11 @@ function findHighlight(array,result){
         let res;
         if (result === "intensity"){
             res = [(volumesNow.reduce((a,b)=>a+b)/volumesNow.length)/(volumesPast.reduce((a,b)=>a+b)/volumesPast.length), (volumesPast.reduce((a,b)=>a+b)/volumesPast.length)/(twoMonthsBeforeVols.reduce((a,b)=>a+b)/twoMonthsBeforeVols.length)]
-            return res.map(e => e.toFixed(2));
+            return res.map(e => fmtNum(e));
         }
         else{
             res = [(volumesNow.reduce((a,b)=>a+b)/durationsNow.reduce((a,b)=>a+b))/(volumesPast.reduce((a,b)=>a+b)/durationsPast.reduce((a,b)=>a+b)), (volumesPast.reduce((a,b)=>a+b)/durationsPast.reduce((a,b)=>a+b))/(twoMonthsBeforeVols.reduce((a,b)=>a+b)/twoMonthsBeforedurations.reduce((a,b)=>a+b))]
-            return res.map(e => e.toFixed(2));
+            return res.map(e => fmtNum(e));
         }
     }
      

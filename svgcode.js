@@ -615,7 +615,7 @@ const graphics = (el,legEl,w,h) => {
                 cloneText.setAttribute("x", points[0]);
                 cloneText.setAttribute("y", points[1]);
                 cloneText.setAttribute("fill", "white");
-                cloneText.append(val);
+                cloneText.append(fmtNum(val));
                 chart.append(cloneText);
             }
             else{
@@ -628,7 +628,7 @@ const graphics = (el,legEl,w,h) => {
                 cloneText.setAttribute("x", parseInt(clone.getAttribute("x2"))-10);
                 cloneText.setAttribute("y", parseInt(clone.getAttribute("y2"))-15);
                 cloneText.setAttribute("fill", "white");
-                cloneText.append(val);
+                cloneText.append(fmtNum(val));
                 chart.append(clone,cloneText);
             }
         })
@@ -936,7 +936,7 @@ const statsWebGraph = (container,array,title,unit="%") => {
     for (let el of labelCoords){
         let cloneText = text.cloneNode(true);
         let [x,y] = el.split(" ").filter(e => e);
-        cloneText.append(`${labels[i]}, ${values[i++]}${unit}`) 
+        cloneText.append(`${labels[i]}, ${fmtNum(values[i++])}${unit}`) 
         cloneText.setAttribute("x", x-7);
         cloneText.setAttribute("y", y);
         cloneText.setAttribute("fill", "white");

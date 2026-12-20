@@ -236,7 +236,7 @@ function renderExerciseBubbles(){
 }
 
 renderExerciseBubbles();
-snapshotContainer.childNodes.forEach((el,i) => el.firstElementChild.textContent = extractData()[i+1] )
+snapshotContainer.childNodes.forEach((el,i) => el.firstElementChild.textContent = fmtText(extractData()[i+1]) )
 // A stored field, not a derived stat like the rest of extractData()'s
 // output above -- "" (unrated, see logworkout.js) deliberately falls
 // through the || since it isn't a real rating yet.
@@ -304,7 +304,7 @@ function displayDetails(n,el,outerEl,inputArray){
             cloneOutput.id = arr[0];
             if (k!==0){cloneOutput.addEventListener("touchend",handleEditData)}
             val = val.includes("Min")? val.replace("Min","") : val.includes("TUT") ? "-" : val;
-            cloneOutput.value = k===0 ? val + typeSuffix : val;
+            cloneOutput.value = k===0 ? val + typeSuffix : fmtText(val);
             clone.append(cloneOutput)
         })
         logDetails.append(clone);
@@ -322,20 +322,25 @@ function fillSummary(dataArray,exercise){
     // the same exercise.
     // Blank (the last set's rest, which is disabled) is left out.
     const restVals = dataArray.filter(([k,v])=> /^rest\d+$/.test(k) && v !== "").map(([k,v])=> v === "-" ? 0 : v.includes("Sec") ? parseFloat(v)/60 : parseFloat(v.replace("Min",""))).filter(Number.isFinite);
-    summaryArea[0].children[0].children[0].textContent = restVals.length ? restVals.reduce((a,b)=>(a+b)/2) : "-";
+    // A real mean -- was reduce((a,b)=>(a+b)/2), a pairwise halving that
+    // weights later sets far more than earlier ones (10,20,30 -> 22.5).
+    const mean = (arr) => arr.reduce((a,b)=>a+b, 0)/arr.length;
+    summaryArea[0].children[0].children[0].textContent = restVals.length ? fmtNum(mean(restVals)) : "-";
     const weightVals = dataArray.filter(([k,v])=> k.includes("weight")).map(([k,v])=>parseFloat(v));
-    summaryArea[0].children[1].children[0].textContent = weightVals.length ? Math.max(...weightVals) : "-";
+    summaryArea[0].children[1].children[0].textContent = weightVals.length ? fmtNum(Math.max(...weightVals)) : "-";
     const rirVals = dataArray.filter(([k,v])=> k.includes("rir")).map(([k,v])=>parseFloat(v)||parseFloat(v.replaceAll(/\w/g,""))||0);
-    summaryArea[0].children[2].children[0].textContent = rirVals.length ? rirVals.reduce((a,b)=>(a+b)/2)||"-" : "-";
+    summaryArea[0].children[2].children[0].textContent = rirVals.length ? fmtNum(mean(rirVals))||"-" : "-";
     const tutVals = dataArray.filter(([k,v])=> k.includes("tut")).map(([k,v])=>parseFloat(v)||parseFloat(v.replaceAll(/\w/g,""))||0);
-    summaryArea[0].children[3].children[0].textContent = tutVals.length ? tutVals.reduce((a,b)=>(a+b)/2)||"-" : "-";
-    summaryArea[1].children[0].children[0].textContent = dataArray.find(([k,v])=> k.includes("setCount"))[1]||"-";
-    summaryArea[1].children[1].children[0].textContent = dataArray.find(([k,v])=> k.includes("repCount"))[1]||"-";
-    summaryArea[1].children[2].children[0].textContent = dataArray.find(([k,v])=> k.includes("vol"))[1]||"-";;
+    summaryArea[0].children[3].children[0].textContent = tutVals.length ? fmtNum(mean(tutVals))||"-" : "-";
+    const volValue = dataArray.find(([k,v])=> k.includes("vol"))?.[1];
+    summaryArea[1].children[0].children[0].textContent = fmtNum(dataArray.find(([k,v])=> k.includes("setCount"))?.[1]||"-");
+    summaryArea[1].children[1].children[0].textContent = fmtNum(dataArray.find(([k,v])=> k.includes("repCount"))?.[1]||"-");
+    summaryArea[1].children[2].children[0].textContent = fmtNum(volValue||"-");
     // summaryArea[1].children[1].children[0].textContent = dataArray.filter(([k,v])=> k.includes("reps")).map(([k,v])=>parseFloat(v)).reduce((a,b)=>(a+b))||"-";
     // summaryArea[1].children[2].children[0].textContent = getVolume(arr => arr.flatMap(([a,b]) => [a*b]).reduce((a,b)=>a+b), dataArray.filter(([k,v])=> k.includes("reps")).map(([k,v])=>parseFloat(v)))(dataArray.filter(([k,v])=> k.includes("weight")).map(([k,v])=>parseFloat(v)));
     const lastVolume = findProgress(exercise,date,"vol");
-    let progress = !lastVolume ? "↗↗↗" : summaryArea[1].children[2].children[0].textContent*1 === lastVolume ? "⬅➡" : summaryArea[1].children[2].children[0].textContent*1 > lastVolume ? "⬆⬆⬆" : "⬇⬇⬇";  
+    // Compared on the stored values, not the rounded display text.
+    let progress = !lastVolume ? "↗↗↗" : volValue*1 === lastVolume*1 ? "⬅➡" : volValue*1 > lastVolume*1 ? "⬆⬆⬆" : "⬇⬇⬇";
     summaryArea[1].children[3].children[0].textContent = progress;
 }
 function getVolume(f,reps) {
@@ -633,7 +638,11 @@ function handleEditData(e){
     // trailing unit suffix (e.g. displayed TUT values like "40Sec") since
     // type="number" rejects any non-numeric value and would otherwise
     // just show blank again.
-    input.value = parseFloat(e.target.value.toString().replace(/[^\d.]/g,"")) || "";
+    // Pre-filled from the STORED value, not the cell text -- the cell is
+    // rounded for display (fmtText), and pressing Done unchanged mustn't
+    // save the rounded number over the real one.
+    const storedValue = String(exerciseData[targetExercise].find(([k])=>k===e.target.id)?.[1] ?? e.target.value);
+    input.value = parseFloat(storedValue.replace(/[^\d.]/g,"")) || "";
     doneBtn.textContent = "Done";
     doneBtn.addEventListener("touchend", async ()=>{
         if(e.target.id.includes("Multiple")) {
@@ -642,7 +651,16 @@ function handleEditData(e){
         else{
             e.target.value = input.value;
         }
-        let val = e.target.id.includes("rir") ? (e.target.value*1).toFixed(1)+"Min" : e.target.id.includes("tut") ? (e.target.value*1).toFixed(1)+"Sec" : e.target.value ;  
+        // Back into each field's stored format -- these were crossed: RIR
+        // got a "Min" suffix and rest got none. Rest keeps whichever unit it
+        // was stored in ("NSec" under a minute, "N.NMin" otherwise); a zero
+        // rest or RIR is this app's "-".
+        const num = e.target.value*1;
+        const isRest = /^rest\d+$/.test(e.target.id), isRir = /^rir\d+$/.test(e.target.id);
+        let val = isRest ? (!num ? "-" : storedValue.endsWith("Sec") ? `${Math.round(num)}Sec` : `${num.toFixed(1)}Min`)
+            : isRir ? (!num ? "-" : num.toFixed(1))
+            : e.target.id.includes("tut") ? num.toFixed(1)+"Sec" : e.target.value ;
+        e.target.value = fmtText(isRest ? val.replace("Min","") : val);
         let dataArray = exerciseData[targetExercise].map(([k,v])=>[k, k===e.target.id ? v = val : v]);
         // displayDetails() adds these two as a fallback when building the
         // on-screen rows, but only to its own local copy -- the real

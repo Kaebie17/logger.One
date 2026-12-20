@@ -67,7 +67,7 @@ function addContent(i){
   const clone = logItem.cloneNode(true);
   const cloneCover = coverItem.cloneNode(true); 
   const imgSlot = clone.shadowRoot.querySelector("slot[name='right']").firstElementChild;
-  clone.inserthtml = `<fieldset><p>${targets}</p><legend>${name}</legend></fieldset><fieldset><p>${fatigueValue}</p><legend>Fatigue</legend></fieldset><fieldset><p>${intensityValue}</p><legend>Intensity</legend></fieldset><fieldset><p>${sets}</p><legend>Sets</legend></fieldset><fieldset><p>${reps}</p><legend>Reps</legend></fieldset><fieldset><p>${max}</p><legend>Max</legend></fieldset><fieldset><p>${vol}</p><legend>Volume</legend></fieldset>`;
+  clone.inserthtml = `<fieldset><p>${targets}</p><legend>${name}</legend></fieldset><fieldset><p>${fmtNum(fatigueValue)}</p><legend>Fatigue</legend></fieldset><fieldset><p>${fmtNum(intensityValue)}</p><legend>Intensity</legend></fieldset><fieldset><p>${fmtNum(sets)}</p><legend>Sets</legend></fieldset><fieldset><p>${fmtNum(reps)}</p><legend>Reps</legend></fieldset><fieldset><p>${fmtNum(max)}</p><legend>Max</legend></fieldset><fieldset><p>${fmtNum(vol)}</p><legend>Volume</legend></fieldset>`;
   // Appended in sorted order, so DOM order matches the grid rows below --
   // was inserted before the first child, i.e. DOM order reversed, which
   // only displayed correctly as long as the gridArea rows took effect.

@@ -375,10 +375,10 @@ function presentStats(){
     let sets = snapshotdata.filter(([k,v])=>k==="setCount").reduce(([k1,v1],[k2,v2])=> ["",v1+v2])[1] ;
     let reps = snapshotdata.filter(([k,v])=>k==="repCount").reduce(([k1,v1],[k2,v2])=> ["",v1+v2])[1] ;
     let volume = snapshotdata.filter(([k,v])=>k==="vol").reduce(([k1,v1],[k2,v2])=> ["",v1+v2])[1] ;
-    volume = volume > 1000 ? volume/1000+"K" : volume;
+    volume = volume > 1000 ? fmtNum(volume/1000)+"K" : fmtNum(volume);
     
     const div = document.createElement("div");
-    div.textContent = `Volume:${volume}/Sets:${sets}/Reps:${reps}`;
+    div.textContent = `Volume:${volume}/Sets:${fmtNum(sets)}/Reps:${fmtNum(reps)}`;
     div.id = "snapshot"
     const button = document.getElementById("addexercises");
     button.style.display = "flex" ;
