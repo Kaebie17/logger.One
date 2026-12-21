@@ -372,7 +372,17 @@ const BW_LABELS = ["BW", "BW ¼", "BW ½", "BW ¾", "BW 1×"];
 // extrapolation). Returns 0 if no such set has ever been logged for this
 // exercise -- callers treat that as "no basis for a load-based estimate
 // yet," not an error.
+// Remembered per exercise until the workout log is replaced (every save
+// assigns a new window.workoutLogData), so editing doesn't rescan history.
+let referenceWeightCache = {log: null, byExercise: new Map()};
 function getReferenceWeight(exerciseKey){
+    if (referenceWeightCache.log !== window.workoutLogData) referenceWeightCache = {log: window.workoutLogData, byExercise: new Map()};
+    if (referenceWeightCache.byExercise.has(exerciseKey)) return referenceWeightCache.byExercise.get(exerciseKey);
+    const max = scanReferenceWeight(exerciseKey);
+    referenceWeightCache.byExercise.set(exerciseKey, max);
+    return max;
+}
+function scanReferenceWeight(exerciseKey){
     let max = 0;
     (window.workoutLogData || []).forEach(([, entry]) => {
         const tuples = entry.workoutExercises?.[exerciseKey];
