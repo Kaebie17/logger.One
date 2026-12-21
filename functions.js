@@ -989,25 +989,36 @@ function applyTierColor(el, tier){
 // its own the longer a muscle goes untouched. See muscleSoreness's DB
 // layer below for the {tier, lastUpdated} record shape this operates on.
 
-// Hours for tier 5 to fully fade (lower tiers scale down proportionally):
-// large muscles 72h, small muscles 48h. Any muscle not listed is large.
+// Total fade time per tier: tier 1 lasts 24h (large muscles) / 18h (small),
+// tier 5 lasts 72h / 48h, evenly spaced in between -- large 24/36/48/60/72,
+// small 18/25.5/33/40.5/48. Any muscle not listed is large.
 const SORENESS_LARGE_HOURS = 72;
 const SORENESS_SMALL_HOURS = 48;
+const SORENESS_LARGE_MIN_HOURS = 24;
+const SORENESS_SMALL_MIN_HOURS = 18;
 const SMALL_MUSCLES = new Set(["abs","oblique","biceps","triceps","forearms","forearmextensors","brachioradialis","calves","neck","frontdelt","sidedelt","reardelt","rotatorcuffs"]);
+function sorenessFadeHours(tier, muscle){
+    if (tier <= 0) return 0;
+    const small = SMALL_MUSCLES.has(muscle);
+    const min = small ? SORENESS_SMALL_MIN_HOURS : SORENESS_LARGE_MIN_HOURS;
+    const max = small ? SORENESS_SMALL_HOURS : SORENESS_LARGE_HOURS;
+    return min + (max - min) * (tier - 1) / (TIER_COLORS.length - 1);
+}
 
-// Whole displayed tier: a level shows for as long as any of it remains, so
-// it steps down 5 -> 4 -> ... -> 0 as each tier's share of the muscle's
-// fade time elapses since the last workout contribution or manual +/-.
-// Never persisted on its own -- purely a read-time view of the stored
-// record; only an actual mutation (see applyWorkoutToMuscleSoreness /
-// profile.js's adjustMuscleTier) bakes a new value back into storage.
+// Whole displayed tier since the last workout contribution or manual +/-:
+// a tier-N record fades out completely after sorenessFadeHours(N), stepping
+// down one level each time its remaining time drops to the next tier's fade
+// time (e.g. large tier 3: 12h at 3, 12h at 2, then 24h at 1). Never
+// persisted on its own -- purely a read-time view of the stored record;
+// only an actual mutation (see applyWorkoutToMuscleSoreness / profile.js's
+// adjustMuscleTier) bakes a new value back into storage.
 function decayedTier(record, now = Date.now(), muscle){
     if (!record) return 0;
-    const baseHours = SMALL_MUSCLES.has(muscle) ? SORENESS_SMALL_HOURS : SORENESS_LARGE_HOURS;
-    const hoursPerTier = baseHours / TIER_COLORS.length;
-    const elapsedHours = Math.max(0, (now - record.lastUpdated) / 3600000);
-    const remaining = record.tier - elapsedHours / hoursPerTier;
-    return Math.max(0, Math.min(TIER_COLORS.length, Math.ceil(remaining)));
+    const tier = Math.max(0, Math.min(TIER_COLORS.length, Math.ceil(record.tier)));
+    const remaining = sorenessFadeHours(tier, muscle) - Math.max(0, (now - record.lastUpdated) / 3600000);
+    if (remaining <= 0) return 0;
+    for (let k = 1; k < tier; k++) if (sorenessFadeHours(k, muscle) >= remaining) return k;
+    return tier;
 }
 
 // SVG shapes whose data-name covers more than one stored muscle show the
@@ -1075,15 +1086,15 @@ function computeWorkoutMuscleVolumePercents(workoutExercises){
     return percents;
 }
 
-// Same percent->tier thresholds index.js's coloring used to apply
-// directly -- now the shared mapping both the save-time contribution path
-// and index.js's own render call into.
+// A muscle's share of one workout's volume (%) -> that workout's tier for
+// it: narrow bands at the bottom, widening toward the top --
+// 0-10 / 10-25 / 25-50 / 50-80 / 80-100.
 function tierForVol(vol){
     switch(true) {
-        case vol>60: return 5;
+        case vol>80: return 5;
         case vol>50: return 4;
-        case vol>40: return 3;
-        case vol>20: return 2;
+        case vol>25: return 3;
+        case vol>10: return 2;
         case vol>0: return 1;
         default: return 0;
     }
