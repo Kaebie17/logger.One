@@ -806,7 +806,7 @@ const addData = async (event) => {
     const referenceNode = e.target.parentElement ;
     let childNum = referenceNode.childElementCount-1;
     if(Array.from(referenceNode.querySelectorAll(`input[required]`)).some(e => !e.value)){alert("Update sets and weight data to add new column."); return}
-    const firstdecendents = decendents(referenceNode.firstElementChild,0,referenceNode.firstElementChild.firstElementChild.name,"remove");
+    const prevdecendents = decendents(button.previousElementSibling,0,button.previousElementSibling.firstElementChild.name,"remove"); // the last set, before the new one is inserted
     button.insertAdjacentHTML("beforebegin",content(childNum,template.id));
     button.previousElementSibling.children[2].addEventListener("click",(e)=>typeMultiple(e));
     button.previousElementSibling.children[4].firstElementChild.addEventListener("click",(e)=>bodyweight(e,template.id,childNum))
@@ -816,7 +816,7 @@ const addData = async (event) => {
     // button.previousElementSibling.children[4].firstElementChild.addEventListener("click",(e)=>bodyweight(e,template.id,childNum))
     // if (childNum > 1){button.previousElementSibling.lastElementChild.disabled = false}
     const nextdecendents = decendents(referenceNode.querySelector(`#line${(childNum)}`),0,`setnum${(childNum)}`);
-    nextdecendents[0].forEach((el,i) => {let pastEl = firstdecendents[0][i]; if (!pastEl){el.disabled=false} else {if (pastEl.disabled){el.disabled=true} ; pastEl.value ? el.value = pastEl.value : el.lastElementChild?.textContent?.length === 1 ?  el.lastElementChild.textContent =  pastEl.lastElementChild.textContent : el.lastElementChild?.textContent?.length > 1 ?  el.lastElementChild.lastElementChild.textContent =  pastEl.lastElementChild.lastElementChild.textContent : ""}} );
+    nextdecendents[0].forEach((el,i) => {let pastEl = prevdecendents[0][i]; if (!pastEl){el.disabled=false} else {if (pastEl.disabled){el.disabled=true} ; "value" in pastEl ? el.value = pastEl.value : el.lastElementChild?.textContent?.length === 1 ?  el.lastElementChild.textContent =  pastEl.lastElementChild.textContent : el.lastElementChild?.textContent?.length > 1 ?  el.lastElementChild.lastElementChild.textContent =  pastEl.lastElementChild.lastElementChild.textContent : ""}} );
     // The copy-forward loop above copies the first set's values into the
     // new row position by position -- a new set starts as a normal set,
     // not whatever type the first set happens to be.
