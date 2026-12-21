@@ -297,7 +297,7 @@ function displayDetails(n,el,outerEl,inputArray){
         // warmup already shows as "W", and a rest-pause shares the number
         // of the set it continues).
         const setType = copyArr.find(([k])=>k===`settype${i}`)?.[1];
-        const typeSuffix = setType === "drop" ? " D" : setType === "restpause" ? " RP" : "";
+        const typeSuffix = setType === "drop" ? " D" : setType === "restpause" ? " RP" : setType === "partial" ? " PR" : "";
         sortedArr.forEach((arr,k) => {
             let val = String(arr[1]);
             let cloneOutput = el.cloneNode(true);

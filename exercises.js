@@ -549,7 +549,7 @@ const content = (i,parent) => {
     ${restOptions(i,parent)}
     ${timeOptions(i,parent,"tut"+i,"Sec",180,"TUT")}
     ${isIso ? effortOptions(i,parent) : timeOptions(i,parent,"rir"+i,"",11,"RIR")}
-    <button type="button" class="settype-btn" name="settype${i}" value="normal" onclick="cycleSetType(event,'${parent}')"${isIso ? " disabled" : ""}>${SET_TYPE_LABELS.normal}</button>
+    <button type="button" class="settype-btn" name="settype${i}" value="normal" onclick="cycleSetType(event,'${parent}')" title="${SET_TYPE_NAMES.normal}"${isIso ? " disabled" : ""}>${SET_TYPE_LABELS.normal}</button>
     <input type="submit" class="remove" id="${i}" name="${parent}" onclick="removeSet(event,name)" value="X" disabled>
   </span>
   `;
@@ -574,6 +574,21 @@ function setSetType(lineEl, type){
   if (!btn) return;
   btn.value = type;
   btn.textContent = SET_TYPE_LABELS[type];
+  btn.title = SET_TYPE_NAMES[type];
+}
+// Full set-type name in a speech bubble above the tapped toggle. Fixed
+// position, so it overlays the row without shifting anything.
+function showSetTypeBubble(btn, type){
+  document.querySelector(".settype-bubble")?.remove();
+  const bubble = document.createElement("div");
+  bubble.className = "settype-bubble";
+  bubble.textContent = SET_TYPE_NAMES[type];
+  document.body.append(bubble);
+  const r = btn.getBoundingClientRect();
+  const half = bubble.offsetWidth / 2;
+  bubble.style.left = `${Math.min(window.innerWidth - half - 4, Math.max(half + 4, r.left + r.width / 2))}px`;
+  bubble.style.top = `${r.top}px`;
+  bubble.addEventListener("animationend", () => bubble.remove());
 }
 // The exercise's sets div shares its id with the custom-option-element
 // sitting above it in the selection list (loadOptions assigns BOTH the
@@ -600,7 +615,7 @@ function renumberSets(exerciseEl){
       setSetType(lineEl, type);
     }
     if (type === "warmup") setnumEl.value = "W";
-    else if (type === "restpause") setnumEl.value = prevLabel;
+    else if (continuesPreviousSet(type)) setnumEl.value = prevLabel;
     else {
       prevLabel = String(displayIdx++);
       setnumEl.value = prevLabel;
@@ -630,9 +645,19 @@ function refreshRestAvailability(exerciseEl){
     if (quick && (!isQuickRest(restSelect.value) || restSelect.value === "")) restSelect.value = "-";
   });
 }
+// RP and PR sets are taken past failure: RIR locked to 0 ("-").
+function refreshRirLock(exerciseEl){
+  getSetLines(exerciseEl).forEach(lineEl => {
+    const rirSelect = lineEl.children[7];
+    const locked = continuesPreviousSet(getSetType(lineEl));
+    if (locked) rirSelect.value = "-";
+    rirSelect.disabled = locked;
+  });
+}
 function refreshExercise(exerciseEl){
   renumberSets(exerciseEl);
   refreshRestAvailability(exerciseEl);
+  refreshRirLock(exerciseEl);
 }
 function cycleSetType(event, exerciseKey){
   event.stopPropagation();
@@ -646,6 +671,7 @@ function cycleSetType(event, exerciseKey){
     next = SET_TYPES[(SET_TYPES.indexOf(next)+1) % SET_TYPES.length];
   } while (isQuickSetType(next) && !hasWorkingSetBefore);
   setSetType(lineEl, next);
+  showSetTypeBubble(event.currentTarget, next);
   refreshExercise(exerciseEl);
   // Rest-pause changes the TUT suggestion (every rep counts as grinding).
   lineEl.children[7].dispatchEvent(new Event("change"));

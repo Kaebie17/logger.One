@@ -457,11 +457,16 @@ function suggestTUTSeconds(reps, rir, weight, referenceWeight, exerciseKey, allG
 // (shares its number, reps merged in). Both drop and rest-pause follow the
 // previous set in quick succession, so that PREVIOUS set's rest (rest is
 // always "rest after this set") is limited to under QUICK_REST_MAX_SECONDS.
-const SET_TYPES = ["normal", "warmup", "drop", "restpause"];
-const SET_TYPE_LABELS = {normal: "N", warmup: "W", drop: "D", restpause: "RP"};
+const SET_TYPES = ["normal", "warmup", "drop", "restpause", "partial"];
+const SET_TYPE_LABELS = {normal: "N", warmup: "W", drop: "D", restpause: "RP", partial: "PR"};
+const SET_TYPE_NAMES = {normal: "Normal", warmup: "Warmup", drop: "Drop set", restpause: "Rest-pause", partial: "Partial reps"};
 const QUICK_REST_MAX_SECONDS = 15;
 function isQuickSetType(type){
-    return type === "drop" || type === "restpause";
+    return type === "drop" || type === "restpause" || type === "partial";
+}
+// Same set as the one before (shares its number, reps merged), RIR locked to 0.
+function continuesPreviousSet(type){
+    return type === "restpause" || type === "partial";
 }
 // "-" is this app's stored zero rest; "" is the unset placeholder.
 function isQuickRest(restValue){

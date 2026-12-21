@@ -1683,6 +1683,45 @@ svg > path:nth-child(23) {
     #createexercisespage > #selectionlistdisplay > div > span > .settype-btn:disabled{
         opacity: 0.3;
     }
+    /* Shown right after the set number; visual order only -- the DOM order
+       that exercises.js indexes into is unchanged. */
+    #createexercisespage > #selectionlistdisplay > div > span:not(.isometric-row) > .setnum-btn{
+        order: -2;
+    }
+    #createexercisespage > #selectionlistdisplay > div > span:not(.isometric-row) > .settype-btn{
+        order: -1;
+    }
+    /* Full set-type name above the tapped toggle (exercises.js showSetTypeBubble). */
+    .settype-bubble{
+        position: fixed;
+        z-index: 1000;
+        transform: translate(-50%, calc(-100% - 8px));
+        padding: 0.3rem 0.6rem;
+        border: 1px solid white;
+        border-radius: 0.6rem;
+        background-color: var(--template-color-black);
+        color: white;
+        font-size: 0.8rem;
+        font-weight: 700;
+        white-space: nowrap;
+        pointer-events: none;
+        animation: settype-bubble 1.4s ease forwards;
+    }
+    .settype-bubble::after{
+        content: "";
+        position: absolute;
+        top: 100%;
+        left: 50%;
+        transform: translateX(-50%);
+        border: 6px solid transparent;
+        border-top-color: white;
+    }
+    @keyframes settype-bubble{
+        0%   { opacity: 0; transform: translate(-50%, calc(-100% - 2px)) scale(0.8); }
+        12%  { opacity: 1; transform: translate(-50%, calc(-100% - 8px)) scale(1); }
+        80%  { opacity: 1; transform: translate(-50%, calc(-100% - 8px)) scale(1); }
+        100% { opacity: 0; transform: translate(-50%, calc(-100% - 8px)) scale(1); }
+    }
     /* The last set's rest (nothing comes after it) and, for a set followed by
        a drop/rest-pause set, the long-rest options -- see
        refreshRestAvailability. */
