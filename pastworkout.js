@@ -310,7 +310,14 @@ function displayDetails(n,el,outerEl,inputArray){
         logDetails.append(clone);
     }
 }
+// "rest{n}" of the exercise's last physical set -- its rest means nothing
+// (the next exercise or the end of the workout follows), so averages skip it.
+function lastSetRestKey(dataArray){
+    const idx = dataArray.filter(([k])=> /^setnum\d+$/.test(k)).map(([k])=> Number(k.slice(6)));
+    return idx.length ? `rest${Math.max(...idx)}` : null;
+}
 function fillSummary(dataArray,exercise){
+    const lastRest = lastSetRestKey(dataArray);
     // Same warmup exclusion as exercises.js's getStats (functions.js's
     // excludeWarmupSets) -- a warmup set's rest/weight/rir/tut shouldn't
     // skew these on-screen averages any more than they skewed the
@@ -320,8 +327,8 @@ function fillSummary(dataArray,exercise){
     // (everything else) -- converts a "Sec" value back to its minute
     // equivalent so it isn't averaged directly against a "Min" one from
     // the same exercise.
-    // Blank (the last set's rest, which is disabled) is left out.
-    const restVals = dataArray.filter(([k,v])=> /^rest\d+$/.test(k) && v !== "").map(([k,v])=> v === "-" ? 0 : v.includes("Sec") ? parseFloat(v)/60 : parseFloat(v.replace("Min",""))).filter(Number.isFinite);
+    // The last set's rest is left out (nothing follows it), as are blanks.
+    const restVals = dataArray.filter(([k,v])=> /^rest\d+$/.test(k) && k !== lastRest && v !== "").map(([k,v])=> v === "-" ? 0 : v.includes("Sec") ? parseFloat(v)/60 : parseFloat(v.replace("Min",""))).filter(Number.isFinite);
     // A real mean -- was reduce((a,b)=>(a+b)/2), a pairwise halving that
     // weights later sets far more than earlier ones (10,20,30 -> 22.5).
     const mean = (arr) => arr.reduce((a,b)=>a+b, 0)/arr.length;
@@ -713,12 +720,13 @@ function handleEditData(e){
         }
         if(e.target.id.includes("rir") || e.target.id.includes("tut") || e.target.id.includes("rest") ){
             const rirPairs = statsInput.filter(([k,v])=> k.includes("rir")).flatMap(arr => {let val = arr[1]; return val === "-" ? [0] : val*1 ? [val*1] : []});
-            let totalRIR = rirPairs.length ? rirPairs.reduce((a,b)=>(a*1+b*1)/2) : "-";
+            let totalRIR = rirPairs.length ? rirPairs.reduce((a,b)=>a*1+b*1, 0)/rirPairs.length : "-";
             const tutPairs = statsInput.filter(([k,v])=> k.includes("tut")).flatMap(arr => {let val = arr[1].replace("Sec",""); return val = val==="-" ? [0] : val*1 ? [val*1] : []});
-            let totalTUT = tutPairs.length ? tutPairs.reduce((a,b)=>(a*1+b*1)/2) : "-";
+            let totalTUT = tutPairs.length ? tutPairs.reduce((a,b)=>a*1+b*1, 0)/tutPairs.length : "-";
             // Same Sec/Min normalization as fillSummary above.
-            const restPairs = statsInput.filter(([k,v])=> k.includes("rest")).flatMap(arr => {let raw = arr[1]; let val = raw.includes("Sec") ? parseFloat(raw)/60 : raw.replace("Min",""); return val = val==="-" ? [0] : val*1 ? [val*1] : []});
-            let totalRest = restPairs.length ? restPairs.reduce((a,b)=>(a*1+b*1)/2) : "-";
+            const lastRest = lastSetRestKey(dataArray);
+            const restPairs = statsInput.filter(([k,v])=> k.includes("rest") && k !== lastRest).flatMap(arr => {let raw = arr[1]; let val = raw.includes("Sec") ? parseFloat(raw)/60 : raw.replace("Min",""); return val = val==="-" ? [0] : val*1 ? [val*1] : []});
+            let totalRest = restPairs.length ? restPairs.reduce((a,b)=>a*1+b*1, 0)/restPairs.length : "-";
             // Was missing the [arr[0], ...] wrapper the identical map above
             // (repCount/load/vol) has -- this returned bare values instead
             // of [key,value] tuples, so dataArray stopped being an array of

@@ -265,7 +265,8 @@ const saveExercisesFunction = (event) => {
       const key = dataEl.id;
       value.push(["targets", exercises[key]["movers"]])
       decendentObj[1].forEach(el => {
-        el.name? value.push([el.name,el.value]):"";
+        // The last set's rest is disabled -- saved blank so nothing downstream averages it.
+        el.name? value.push([el.name, el.disabled && /^rest\d+$/.test(el.name) ? "" : el.value]):"";
         if(el.nodeName==="SPAN") {
           let i = value.findIndex(([k,v])=> k==="wtMultiple") 
           i>=0 ? "" : value.push(["wtMultiple", el.lastElementChild.lastElementChild.textContent]);
@@ -281,7 +282,8 @@ const saveExercisesFunction = (event) => {
       const isIso = exercises[key]?.type === "isometric";
       const statsExport = getStats(value,["setnum","reps","weight","rir","rest","tut"],decendentObj[1],isIso);
       const {totalSets, totalReps, totalWeight, totalVol, avgRIR, avgRest, avgTUT} = statsExport;
-      if (totalReps==="error" || totalWeight==="error" || avgRest==="error" ){alert("Incorrect or incomplete data. Please enter correct information to proceed."); proceed=false; return}
+      // !Number.isFinite: an empty reps/weight field comes through as NaN, not "error".
+      if (!Number.isFinite(totalReps) || !Number.isFinite(totalWeight) || avgRest==="error" ){alert("Incorrect or incomplete data. Please enter correct information to proceed."); proceed=false; return}
       value.push(["setCount", totalSets],["repCount", totalReps],["load", totalWeight], ["vol", totalVol], ["meanRIR", avgRIR], ["meanRest", avgRest], ["MeanTUT", avgTUT] ) ;
       // Superset/circuit membership (openGroupDialog) -- the owner's key.
       const group = document.getElementById(`${key}_container`)?.dataset.group;
@@ -624,7 +626,7 @@ function renumberSets(exerciseEl){
 }
 // Rest is "rest after this set":
 //  - the last set's rest means nothing (the workout or the next exercise
-//    follows), so it's disabled and blank;
+//    follows), so it's disabled (and left out of avgRest);
 //  - a set followed by a drop/rest-pause set is done in quick succession,
 //    so its rest is limited to under QUICK_REST_MAX_SECONDS (default 0 = "-").
 function refreshRestAvailability(exerciseEl){
@@ -634,23 +636,36 @@ function refreshRestAvailability(exerciseEl){
     if (!restSelect) return;
     const next = lines[k+1];
     if (!next){
-      restSelect.value = "";
+      // Disabled but keeps its value (getStats leaves it out), so it's still
+      // there if this stops being the last set.
       restSelect.disabled = true;
       [...restSelect.options].forEach(opt => opt.disabled = false);
       return;
     }
     restSelect.disabled = false;
+    // A set that just stopped being the last one has a blank rest -- take the
+    // nearest real (not quick-limited) rest above it so saving isn't blocked.
+    if (!restSelect.value){
+      for (let i = k-1; i >= 0; i--){
+        const above = lines[i].children[5].value;
+        if (above && !isQuickSetType(getSetType(lines[i+1]))){ restSelect.value = above; break; }
+      }
+    }
     const quick = isQuickSetType(getSetType(next));
     [...restSelect.options].forEach(opt => opt.disabled = quick && !isQuickRest(opt.value));
     if (quick && (!isQuickRest(restSelect.value) || restSelect.value === "")) restSelect.value = "-";
   });
 }
-// RP and PR sets are taken past failure: RIR locked to 0 ("-").
+// RP and PR sets are taken past failure, and so is the set right before an
+// RP: RIR locked to 0 ("-").
 function refreshRirLock(exerciseEl){
-  getSetLines(exerciseEl).forEach(lineEl => {
+  const lines = getSetLines(exerciseEl);
+  lines.forEach((lineEl, k) => {
     const rirSelect = lineEl.children[7];
-    const locked = continuesPreviousSet(getSetType(lineEl));
-    if (locked) rirSelect.value = "-";
+    const locked = continuesPreviousSet(getSetType(lineEl)) || (lines[k+1] && getSetType(lines[k+1]) === "restpause");
+    // Remember the RIR it had, so unlocking puts it back instead of leaving 0.
+    if (locked && !rirSelect.disabled){ rirSelect.dataset.unlockedValue = rirSelect.value; rirSelect.value = "-"; }
+    if (!locked && rirSelect.disabled && rirSelect.dataset.unlockedValue !== undefined){ rirSelect.value = rirSelect.dataset.unlockedValue; delete rirSelect.dataset.unlockedValue; }
     rirSelect.disabled = locked;
   });
 }
@@ -721,6 +736,7 @@ function containerKey(container){
 function isGroupLocked(container){
   return !!container.dataset.group && container.dataset.group !== containerKey(container);
 }
+const GROUP_COLORS = ["#f2a541", "#4fc3f7", "#ba68c8", "#81c784", "#f06292", "#fff176"];
 function refreshGroups(){
   const containers = getExerciseContainers();
   const keys = containers.map(containerKey);
@@ -730,8 +746,12 @@ function refreshGroups(){
     const key = containerKey(c);
     if (c.dataset.group === key && !containers.some(o => o !== c && o.dataset.group === key)) delete c.dataset.group;
   });
+  // One color per group, in the order groups appear in the list.
+  const owners = [...new Set(containers.map(c => c.dataset.group).filter(Boolean))];
   containers.forEach(c => {
     c.classList.toggle("grouped", !!c.dataset.group);
+    if (c.dataset.group) c.style.setProperty("--group-color", GROUP_COLORS[owners.indexOf(c.dataset.group) % GROUP_COLORS.length]);
+    else c.style.removeProperty("--group-color");
     const groupBtn = c.querySelector(":scope > .group-btn");
     if (!groupBtn) return;
     const key = containerKey(c);
@@ -1007,7 +1027,7 @@ function calculateField(AoA,filter,mainF,transform){
 
 
 function getStats(array,exports,lineElms,isIsometric=false){
-  // The last physical set's rest is disabled and blank (nothing comes after
+  // The last physical set's rest is disabled (nothing comes after
   // it -- see refreshRestAvailability), so it's left out of avgRest.
   // Identified before merging/excluding, which can drop that row.
   const setIndices = array.filter(([k]) => /^setnum\d+$/.test(k)).map(([k]) => Number(k.slice(6)));
@@ -1098,6 +1118,12 @@ function testRegExp(f,input,options = {falseVal: "",flags: ""}){
     } 
 }
 
+// A saved value a dropdown doesn't list (e.g. "1.8Min" from a detail-page edit)
+// gets its own option instead of silently showing blank.
+function setFieldValue(el, value){
+  if (el.tagName === "SELECT" && value !== "" && ![...el.options].some(o => o.value === value)) el.add(new Option(fmtText(value), value));
+  el.value = value;
+}
 function repopulateValues(arr,elem,refElem){
   let sets = arr.filter(([k,v]) => k.includes("setnum"));
   let repX = arr.find(([k,v]) => k.includes("repMultiple"))?.[1]||1;
@@ -1111,7 +1137,7 @@ function repopulateValues(arr,elem,refElem){
   refElem.previousElementSibling.children[4].lastElementChild.lastElementChild.textContent = wtX;
   // ?.[1] ?? "" -- a field this saved data doesn't have yet would
   // otherwise throw on find()'s undefined.
-  children.forEach(el => el.value = arr.find(([n,v]) => n===el.name)?.[1] ?? "");
+  children.forEach(el => setFieldValue(el, String(arr.find(([n,v]) => n===el.name)?.[1] ?? "")));
   wireTUTSuggestion(refElem.previousElementSibling.children[7], refElem.previousElementSibling.children[3], refElem.previousElementSibling.children[1], refElem.previousElementSibling.children[6], elem.id, 0);
   for (let i = 1; i<sets.length; i++){
     refElem.insertAdjacentHTML("beforebegin",content(i,elem.id));
@@ -1124,7 +1150,7 @@ function repopulateValues(arr,elem,refElem){
     let children = decendents(elem.querySelector(`#line${i}`),0,`setnum${i}`,"span","p")[0];
     let remSymbol = children.pop();
     remSymbol.disabled = false;
-    children.forEach(el => el.value = arr.find(([n,v]) => n===el.name)?.[1] ?? "");
+    children.forEach(el => setFieldValue(el, String(arr.find(([n,v]) => n===el.name)?.[1] ?? "")));
     wireTUTSuggestion(refElem.previousElementSibling.children[7], refElem.previousElementSibling.children[3], refElem.previousElementSibling.children[1], refElem.previousElementSibling.children[6], elem.id, i);
   }
   // The value loop above restores each toggle's saved settype{i}; its

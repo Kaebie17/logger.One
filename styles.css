@@ -1736,7 +1736,7 @@ svg > path:nth-child(23) {
     }
     /* Exercises in a superset/circuit (data-group on the _container). */
     #createexercisespage > #selectionlistdisplay > span.grouped > custom-option-element{
-        border-left: 0.5rem solid var(--template-color-soft);
+        border-left: 0.5rem solid var(--group-color, var(--template-color-soft));
     }
     #groupprompt{
         background-color: var(--template-color-mid);
