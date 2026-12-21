@@ -310,35 +310,35 @@ function displayDetails(n,el,outerEl,inputArray){
         logDetails.append(clone);
     }
 }
-// "rest{n}" of the exercise's last physical set -- its rest means nothing
-// (the next exercise or the end of the workout follows), so averages skip it.
-function lastSetRestKey(dataArray){
-    const idx = dataArray.filter(([k])=> /^setnum\d+$/.test(k)).map(([k])=> Number(k.slice(6)));
-    return idx.length ? `rest${Math.max(...idx)}` : null;
-}
 function fillSummary(dataArray,exercise){
-    const lastRest = lastSetRestKey(dataArray);
+    // One rest per set, same-numbered rows summed (functions.js restPerSet).
+    const restVals = restPerSet(dataArray);
     // Same warmup exclusion as exercises.js's getStats (functions.js's
     // excludeWarmupSets) -- a warmup set's rest/weight/rir/tut shouldn't
     // skew these on-screen averages any more than they skewed the
     // originally-saved ones.
     if (exerciseDB()[exercise]?.type !== "isometric") dataArray = excludeWarmupSets(dataArray);
-    // Rest can now be stored as "NSec" (new, under 1 min) or "N.NMin"
-    // (everything else) -- converts a "Sec" value back to its minute
-    // equivalent so it isn't averaged directly against a "Min" one from
-    // the same exercise.
-    // The last set's rest is left out (nothing follows it), as are blanks.
-    const restVals = dataArray.filter(([k,v])=> /^rest\d+$/.test(k) && k !== lastRest && v !== "").map(([k,v])=> v === "-" ? 0 : v.includes("Sec") ? parseFloat(v)/60 : parseFloat(v.replace("Min",""))).filter(Number.isFinite);
     // A real mean -- was reduce((a,b)=>(a+b)/2), a pairwise halving that
     // weights later sets far more than earlier ones (10,20,30 -> 22.5).
     const mean = (arr) => arr.reduce((a,b)=>a+b, 0)/arr.length;
-    summaryArea[0].children[0].children[0].textContent = restVals.length ? fmtNum(mean(restVals)) : "-";
+    // Under a minute in seconds ("40s"), otherwise minutes ("1.5m").
+    const fmtDuration = (secs) => secs < 60 ? `${Math.round(secs)}s` : `${fmtNum(secs/60)}m`;
+    // Total rest between sets (minutes -> shown as s / m).
+    summaryArea[0].children[0].children[0].textContent = restVals.length ? fmtDuration(restVals.reduce((a,b)=>a+b, 0)*60) : "-";
     const weightVals = dataArray.filter(([k,v])=> k.includes("weight")).map(([k,v])=>parseFloat(v));
-    summaryArea[0].children[1].children[0].textContent = weightVals.length ? fmtNum(Math.max(...weightVals)) : "-";
+    const weightUnit = finalLog[key]?.["workoutUnit"] === "imperial" ? "lb" : "kg";
+    summaryArea[0].children[1].children[0].textContent = weightVals.length ? `${fmtNum(Math.max(...weightVals))}${weightUnit}` : "-";
     const rirVals = dataArray.filter(([k,v])=> k.includes("rir")).map(([k,v])=>parseFloat(v)||parseFloat(v.replaceAll(/\w/g,""))||0);
-    summaryArea[0].children[2].children[0].textContent = rirVals.length ? fmtNum(mean(rirVals))||"-" : "-";
+    // Isometric exercises store effort (2 Hard / 4 Moderate / 6 Easy) in the
+    // RIR field -- show the effort names, not an average of the codes.
+    const EFFORT_NAMES = {2: "Hard", 4: "Moderate", 6: "Easy"};
+    summaryArea[0].children[2].children[0].textContent = exerciseDB()[exercise]?.type === "isometric"
+        ? ([...new Set(rirVals.map(v => EFFORT_NAMES[v]).filter(Boolean))].join(", ") || "-")
+        : (rirVals.length ? fmtNum(mean(rirVals))||"-" : "-");
+    // Total time under tension across the sets, not a per-set average.
     const tutVals = dataArray.filter(([k,v])=> k.includes("tut")).map(([k,v])=>parseFloat(v)||parseFloat(v.replaceAll(/\w/g,""))||0);
-    summaryArea[0].children[3].children[0].textContent = tutVals.length ? fmtNum(mean(tutVals))||"-" : "-";
+    const tutTotal = tutVals.reduce((a,b)=>a+b, 0);
+    summaryArea[0].children[3].children[0].textContent = tutTotal ? fmtDuration(tutTotal) : "-";
     const volValue = dataArray.find(([k,v])=> k.includes("vol"))?.[1];
     summaryArea[1].children[0].children[0].textContent = fmtNum(dataArray.find(([k,v])=> k.includes("setCount"))?.[1]||"-");
     summaryArea[1].children[1].children[0].textContent = fmtNum(dataArray.find(([k,v])=> k.includes("repCount"))?.[1]||"-");
@@ -724,8 +724,8 @@ function handleEditData(e){
             const tutPairs = statsInput.filter(([k,v])=> k.includes("tut")).flatMap(arr => {let val = arr[1].replace("Sec",""); return val = val==="-" ? [0] : val*1 ? [val*1] : []});
             let totalTUT = tutPairs.length ? tutPairs.reduce((a,b)=>a*1+b*1, 0)/tutPairs.length : "-";
             // Same Sec/Min normalization as fillSummary above.
-            const lastRest = lastSetRestKey(dataArray);
-            const restPairs = statsInput.filter(([k,v])=> k.includes("rest") && k !== lastRest).flatMap(arr => {let raw = arr[1]; let val = raw.includes("Sec") ? parseFloat(raw)/60 : raw.replace("Min",""); return val = val==="-" ? [0] : val*1 ? [val*1] : []});
+            // One rest per set, same-numbered rows summed (functions.js restPerSet).
+            const restPairs = restPerSet(dataArray);
             let totalRest = restPairs.length ? restPairs.reduce((a,b)=>a*1+b*1, 0)/restPairs.length : "-";
             // Was missing the [arr[0], ...] wrapper the identical map above
             // (repCount/load/vol) has -- this returned bare values instead

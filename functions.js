@@ -339,24 +339,17 @@ function computeWeightVolume(setWeights, setReps, repMultiple, weightMultiple, e
 // index.js's muscle map, the muscle-soreness feature, CSV export) already
 // reads -- none of them care which formula produced the number.
 //
-// A hold has no natural "reps" the way a lifted weight does, so volume is
-// built from time under tension instead: reps here means how many
-// discrete holds/pulses happened within this ONE set (not multiple
-// separate sets, which already have their own rest between them), TUT is
-// the duration of each hold in seconds, and effort (2/4/6, see
-// exercises.js's effortOptions -- Hard/Moderate/Easy) is a "seconds per
-// rep-equivalent" divisor: a harder hold earns more volume credit per
-// second than an easy one, since a genuinely hard hold is inherently
-// brief and shouldn't be undervalued just for being short, while an easy
-// hold sustained a long time shouldn't be over-credited just for
-// lasting. setEfforts[i] falling back to 6 (Easy) if unset matches
-// leaving the Effort select on its default/unset option -- the least
-// volume credit per second, not the most, if effort was never actually
-// selected.
+// A hold has no reps, so it's converted to rep-equivalents: one rep per
+// ISO_SECONDS_PER_REP seconds held (about one dynamic rep's time under
+// tension), scaled by effort -- Hard 1, Moderate 0.5, Easy 0.25 (stored as
+// 2/4/6 in the set's "rir" field, exercises.js's effortOptions; unset
+// counts as Easy). reps = holds within the set, TUT = seconds per hold.
+const ISO_SECONDS_PER_REP = 3;
+const ISO_EFFORT_FACTOR = {2: 1, 4: 0.5, 6: 0.25};
 function computeIsometricVolume(setWeights, setReps, setTUTs, setEfforts, repMultiple, weightMultiple, equipmentWt){
     const totalWeight = setWeights.reduce((a,b) => a+b, 0) * weightMultiple + equipmentWt * setWeights.length;
     const totalVol = setWeights.reduce((sum,w,i) => {
-        const repEquivalent = (setReps[i]*repMultiple * setTUTs[i]) / (setEfforts[i] || 6);
+        const repEquivalent = (setReps[i]*repMultiple * setTUTs[i]) / ISO_SECONDS_PER_REP * (ISO_EFFORT_FACTOR[setEfforts[i]] ?? ISO_EFFORT_FACTOR[6]);
         return sum + (w*weightMultiple*repEquivalent + equipmentWt);
     }, 0);
     return { totalWeight, totalVol };
@@ -467,6 +460,24 @@ function isQuickSetType(type){
 // Same set as the one before (shares its number, reps merged), RIR locked to 0.
 function continuesPreviousSet(type){
     return type === "restpause" || type === "partial";
+}
+// One rest value per set, in minutes, for average rest: rows sharing a set
+// number (rest-pause / partial continuations) add their rests together and
+// count once. Skipped: warmups, blanks, and the last row's rest (nothing
+// follows it).
+function restPerSet(tuples){
+    const get = (key) => tuples.find(([k]) => k === key)?.[1];
+    const idx = tuples.filter(([k]) => /^setnum\d+$/.test(k)).map(([k]) => Number(k.slice(6))).sort((a,b) => a-b);
+    const last = idx[idx.length-1];
+    const perSet = new Map();
+    idx.forEach(i => {
+        const label = String(get(`setnum${i}`));
+        const raw = String(get(`rest${i}`) ?? "");
+        if (i === last || raw === "" || label === "W" || get(`settype${i}`) === "warmup") return;
+        const mins = raw === "-" ? 0 : raw.endsWith("Sec") ? parseFloat(raw)/60 : parseFloat(raw);
+        if (Number.isFinite(mins)) perSet.set(label, (perSet.get(label) || 0) + mins);
+    });
+    return [...perSet.values()];
 }
 // "-" is this app's stored zero rest; "" is the unset placeholder.
 function isQuickRest(restValue){
@@ -1117,11 +1128,11 @@ async function rebuildMuscleSorenessFromLog(fromMs = -Infinity, now = Date.now()
         let end = parseLocaleDateTime(entry.workoutDate, entry.workoutEndTime).getTime();
         if (!Number.isFinite(end)) end = start;
         if (Number.isFinite(start) && end < start) end += 24 * 3600000; // ended past midnight
-        return Math.min(end, now);
+        return end;
     };
     const recent = (window.workoutLogData || [])
         .map(([, entry]) => [entry, endOf(entry)])
-        .filter(([entry, end]) => entry?.workoutExercises && Number.isFinite(end) && end >= fromMs)
+        .filter(([entry, end]) => entry?.workoutExercises && Number.isFinite(end) && end >= fromMs && end <= now) // future-dated workouts are skipped
         .sort((a, b) => a[1] - b[1]);
     const rebuilt = {};
     recent.forEach(([entry, endedAt]) => {

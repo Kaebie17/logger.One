@@ -526,10 +526,8 @@ const autoAssignMultiple = (el1,el2,refElem) => {
 // settings.js's CSV export/import all keep working with zero schema
 // change; only exercises.js's own volume formula (see getStats below)
 // treats this exercise type's rir value differently. Option values (2/4/6)
-// ARE the volume formula's seconds-per-rep-equivalent divisor directly --
-// Hard earns more volume credit per second held (it's inherently brief),
-// Easy earns less (sustaining it a long time at low effort shouldn't be
-// over-credited just for lasting).
+// map to effort factors 1 / 0.5 / 0.25 in functions.js's
+// computeIsometricVolume (ISO_EFFORT_FACTOR).
 const effortOptions = (i,parent) => `<select id="${parent}Effort${i}" name="rir${i}"><option>Effort</option><option value="2">Hard</option><option value="4">Moderate</option><option value="6">Easy</option></select>`;
 // Isometric branch keeps the EXACT same 8-child order/count as the dynamic
 // template (setnum, reps, repX, weight, BW-span, rest, tut, rir/effort,
@@ -1032,6 +1030,8 @@ function getStats(array,exports,lineElms,isIsometric=false){
   // Identified before merging/excluding, which can drop that row.
   const setIndices = array.filter(([k]) => /^setnum\d+$/.test(k)).map(([k]) => Number(k.slice(6)));
   const lastRestKey = setIndices.length ? `rest${Math.max(...setIndices)}` : null;
+  // One rest per set: same-numbered rows' rests summed (functions.js restPerSet).
+  const restsPerSet = restPerSet(array);
   array = array.filter(([k]) => k !== lastRestKey);
   // Any other blank rest is a set the user hasn't filled in yet -- checked
   // before warmup/rest-pause rows are dropped below, since the rest after
@@ -1077,7 +1077,7 @@ function getStats(array,exports,lineElms,isIsometric=false){
     totalWeight,
     totalVol,
     avgRIR: calculateField(array,exports[3],reducer,getValuesfromInputs)("average"),
-    avgRest: restMissing ? "error" : calculateField(array,exports[4],reducer,getValuesfromInputs)("average"),
+    avgRest: restMissing ? "error" : restsPerSet.length ? restsPerSet.reduce((a,b)=>a+b, 0)/restsPerSet.length : "-",
     avgTUT: calculateField(array,exports[5],reducer,getValuesfromInputs)("average"),
   };
 }
