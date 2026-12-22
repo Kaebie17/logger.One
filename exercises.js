@@ -28,12 +28,11 @@ const switchListsDisp = (num=0) => {
   if (num < 2) showExerciseVideo("");
 }
 
-// A file plays in <video>, a YouTube link in an embed, no link shows a placeholder.
+// A file plays in <video>, a YouTube link in an embed, no link leaves the player with its controls off.
 // Always stops whatever was playing first.
 function showExerciseVideo(link = ""){
   const video = document.getElementById("media");
   const yt = document.getElementById("mediayoutube");
-  const none = document.getElementById("medianone");
   const ytId = link.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/)?.[1];
   video.pause();
   video.removeAttribute("src");
@@ -41,15 +40,13 @@ function showExerciseVideo(link = ""){
   if (ytId) yt.src = `https://www.youtube.com/embed/${ytId}?playsinline=1`;
   else if (link) video.src = link;
   video.load();
-  video.style.display = link && !ytId ? "" : "none";
+  video.controls = !!link && !ytId;
+  video.style.display = ytId ? "none" : "";
   yt.style.display = ytId ? "" : "none";
-  none.style.display = link ? "none" : "";
 }
-// A file that fails to load shows the placeholder instead of dead controls.
+// A file that fails to load turns the controls off too.
 document.getElementById("media").addEventListener("error", (e) => {
-  if (!e.target.getAttribute("src")) return;
-  e.target.style.display = "none";
-  document.getElementById("medianone").style.display = "";
+  if (e.target.getAttribute("src")) e.target.controls = false;
 });
 
 // Creating custom element to choose workout program while displaying additional details.

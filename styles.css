@@ -1484,18 +1484,17 @@ svg > path:nth-child(23) {
     }
     #createexercisespage #media{
         width: 100%;
+        aspect-ratio: 16 / 9;
+        background: black;
+    }
+    /* No video: the empty player stays in place but can't be used. */
+    #createexercisespage #media:not([controls]){
+        pointer-events: none;
     }
     #createexercisespage #mediayoutube{
         width: 100%;
         aspect-ratio: 16 / 9;
         border: 0;
-    }
-    #createexercisespage #medianone{
-        padding: 4vh 1vh;
-        text-align: center;
-        font-size: 1.4rem;
-        color: grey;
-        border: 1px dashed grey;
     }
     #createexercisespage #description{
         padding:  2vh 1vh;
