@@ -25,7 +25,32 @@ const switchListsDisp = (num=0) => {
   closeDetails.style.display = "flex";
   selectionListDisplay.style.display = num===0 ? "none" : num === 1 ? "block" : "none" ;
   saveExercises.style.display = num===0 ? "none" : num === 1 ? "flex" : "none" ;
+  if (num < 2) showExerciseVideo("");
 }
+
+// A file plays in <video>, a YouTube link in an embed, no link shows a placeholder.
+// Always stops whatever was playing first.
+function showExerciseVideo(link = ""){
+  const video = document.getElementById("media");
+  const yt = document.getElementById("mediayoutube");
+  const none = document.getElementById("medianone");
+  const ytId = link.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/)?.[1];
+  video.pause();
+  video.removeAttribute("src");
+  yt.removeAttribute("src");
+  if (ytId) yt.src = `https://www.youtube.com/embed/${ytId}?playsinline=1`;
+  else if (link) video.src = link;
+  video.load();
+  video.style.display = link && !ytId ? "" : "none";
+  yt.style.display = ytId ? "" : "none";
+  none.style.display = link ? "none" : "";
+}
+// A file that fails to load shows the placeholder instead of dead controls.
+document.getElementById("media").addEventListener("error", (e) => {
+  if (!e.target.getAttribute("src")) return;
+  e.target.style.display = "none";
+  document.getElementById("medianone").style.display = "";
+});
 
 // Creating custom element to choose workout program while displaying additional details.
    
@@ -56,7 +81,7 @@ class CustomOptionElement extends CustomHTMLElement{
         switchListsDisp(2);
         closeDetails.textContent = "Close";
         legend.textContent = name;
-        exerciseDetails.children["media"].children[0].src = video;
+        showExerciseVideo(details.media.videolinks);
         exerciseDetails.children["description"].textContent = desc;
         exerciseDetails.children["ratings"].children[0].style.background =  linearGradient(ratings[0]);
         exerciseDetails.children["ratings"].children[1].style.background =  linearGradient(ratings[1]);

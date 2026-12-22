@@ -50,7 +50,7 @@ const reducer = (arr) => arr.length? arr.reduce((a,b)=>a+b) : 0 ;
 const statsByChunk = (stat,chunk,index = currentIndex) => {
     let dataArr = [];
     let label = dailyFilterOptions.selectedOptions[0].textContent.toLowerCase();
-    let weeklyDates = allDatesArr.length > 7 ? allDatesArr.slice(index-6,index+1) :  allDatesArr ;
+    let weeklyDates = allDatesArr.length > 5 ? allDatesArr.slice(Math.max(0,index-4),index+1) :  allDatesArr ;
     
     if (chunk==="daily"){
         let dates = allDatesArr[index];

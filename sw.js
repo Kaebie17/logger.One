@@ -13,7 +13,7 @@
 // pushes an update out -- browsers only re-check this script's own bytes
 // for changes, they don't know when styles.css or exercisesDB.js changed
 // unless this version string changes too.
-const CACHE_NAME = "logger-one-v5.0";
+const CACHE_NAME = "logger-one-v5.1";
 
 const PRECACHE_URLS = [
   "index.html", "exercises.html", "exercisedetails.html", "history.html",
@@ -83,6 +83,8 @@ function isAppShellRequest(request) {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  // Video seeks send Range requests; iOS won't play a full cached 200 back, so let the network handle them.
+  if (event.request.headers.has("range")) return;
 
   if (isAppShellRequest(event.request)) {
     event.respondWith(

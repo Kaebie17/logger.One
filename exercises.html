@@ -28,10 +28,9 @@
         <span id="doneselection">👍</span>
     </section>
     <fieldset id = "exercisedetails">
-        <video id="media" controls>
-            <source src="bench_press.mp4" type="video/mp4"/>
-            Your browers does not support video element.
-        </video>
+        <video id="media" controls playsinline preload="metadata"></video>
+        <iframe id="mediayoutube" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+        <p id="medianone">No video yet</p>
         <section id="description"></section>
         <section id="ratings">
             <span>

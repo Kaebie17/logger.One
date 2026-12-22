@@ -1485,6 +1485,18 @@ svg > path:nth-child(23) {
     #createexercisespage #media{
         width: 100%;
     }
+    #createexercisespage #mediayoutube{
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        border: 0;
+    }
+    #createexercisespage #medianone{
+        padding: 4vh 1vh;
+        text-align: center;
+        font-size: 1.4rem;
+        color: grey;
+        border: 1px dashed grey;
+    }
     #createexercisespage #description{
         padding:  2vh 1vh;
         width: fit-content;
