@@ -32,7 +32,7 @@ if (Object.keys(existingTemplates).length){
         createTemplateItem(program);
     }
 }
-const pastWorkoutsObject = (window.workoutLogData||[]).sort(dateSorter);
+const pastWorkoutsObject = (window.workoutLogData||[]).sort(([a],[b]) => sortByDate(a,b));
 dataInterface.new(Object.fromEntries(pastWorkoutsObject));
 const currentMonthWorkouts = dataInterface.byMonth(date.getMonth()+1);
 const pastMonthWorkouts = dataInterface.byMonth(date.getMonth());
@@ -282,18 +282,6 @@ function removeSetFromTuples(tuples, removeIdx){
         entry[0] = `${m[1]}${n}`;
         if (m[1] === "setnum") entry[1] = `${n}`;
     });
-}
-
-// Same equipment/settings lookup exercises.js's getStats does (line ~611),
-// just against exerciseDB()'s own equipment array instead of a DOM
-// element's id, since there's no DOM here to read from.
-function getEquipmentWeight(exerciseKey){
-    const equipment = exerciseDB()[exerciseKey]?.["equipment"] || [];
-    const savedSettingsFallback = '{"bweight":"0 kgs","dweight":"0 kgs"}';
-    const settings = JSON.parse(localStorage.savedSettings || savedSettingsFallback);
-    if (equipment.includes("barbell")) return parseFloat(settings.bweight.split(" ")[0]) || 0;
-    if (equipment.includes("dumbbell")) return parseFloat(settings.dweight.split(" ")[0]) || 0;
-    return 0;
 }
 
 // Refreshes load/vol/setCount/repCount on one exercise's tuples after its
@@ -722,10 +710,12 @@ let deloadDays = findHighlight(currentMonthWorkouts,"deload")|| "-";
 let deloadDaysPrev = findHighlight(pastMonthWorkouts,"deload")|| "-";
 let rIntenisty = findHighlight("","intensity")?.[0] || "-"  ;
 let rIntenistyPrev = findHighlight("","intensity")?.[1] || "-";
+let hardSets = findHighlight(currentMonthWorkouts,"hardsets")?.[0] ?? "-";
+let hardSetsPrev = findHighlight(pastMonthWorkouts,"hardsets")?.[1] ?? "-";
 let rEfficiency = findHighlight("","efficiency")?.[0] || "-";
 let rEfficiencyPrev = findHighlight("","efficiency")?.[1] || "-";
-let rFatigue = "NA";
-let rFatiguePrev = "NA";
+let rFatigue = findHighlight("","fatigue")?.[0] || "-";
+let rFatiguePrev = findHighlight("","fatigue")?.[1] || "-";
 let bestLifts = findHighlight(currentMonthWorkouts,"bestlifts")?.[0] || "-" ;
 let bestLiftsPrev =  findHighlight(pastMonthWorkouts,"bestlifts")?.[1] || "-";
 let worstLifts =  findHighlight(currentMonthWorkouts,"worstlifts")?.[0] || "-" ;
@@ -734,10 +724,10 @@ let progress =  findHighlight(currentMonthWorkouts,"progress")?.[0] || "-" ;
 let progressPrev =  findHighlight(pastMonthWorkouts,"progress")?.[1] || "-";
 let regression =  findHighlight(currentMonthWorkouts,"regression")?.[0] || "-" ;
 let regressionPrev =  findHighlight(pastMonthWorkouts,"regression")?.[1] || "-";
-let PRs =  findHighlight(currentMonthWorkouts,"bestlifts")?.[2] || "-" ;
-let PRsPrev =  findHighlight(pastMonthWorkouts,"bestlifts")?.[3] || "-";
+let PRs =  findHighlight(currentMonthWorkouts,"prs")?.[0] ?? "-" ;
+let PRsPrev =  findHighlight(pastMonthWorkouts,"prs")?.[1] ?? "-";
 let redZones = "NA";
-let redZonesPrev =  "NA" ;
+let redZonesPrev =  localStorage?.rzPrev ?? "NA" ;
 let maxThree =  findHighlight(currentMonthWorkouts,"maxthree")?.[0] || "-";
 let maxThreePrev =  findHighlight(pastMonthWorkouts,"maxthree")?.[1] || "-";
 
@@ -747,7 +737,8 @@ function enableScroll(e){
         ["Low Intensity Days",lowIntensityDays,lowIntensityDaysPrev],
         ["Rest Days",restDays,restDaysPrev],
         ["Deload Days",deloadDays,deloadDaysPrev],
-        ["Relative Intenisty",rIntenisty,rIntenistyPrev],
+        ["Relative Intensity",rIntenisty,rIntenistyPrev],
+        ["Hard Sets",hardSets,hardSetsPrev],
         ["Relative Efficiency",rEfficiency,rEfficiencyPrev],
         ["Relative Fatigue",rFatigue,rFatiguePrev]
     ];
@@ -782,6 +773,25 @@ function enableScroll(e){
 }
 
 function findHighlight(array,result){
+    if (result === "hardsets"){
+        // Sets at RIR 0-1 (rest-pause counted once), this month and last.
+        const count = ws => ws.length ? ws.reduce((n,[k,v]) => n + workoutIntensityScore(k,v).hardSets, 0) : undefined;
+        return [count(currentMonthWorkouts), count(pastMonthWorkouts)];
+    }
+    if (result === "intensity" || result === "efficiency" || result === "fatigue"){
+        // Average workout intensity (set scores, see workoutIntensityScore), volume per
+        // minute (efficiency) or average workout fatigue (fatigue) against the month before.
+        // undefined when either month has no workouts, so it shows "-".
+        const sum = arr => arr.reduce((a,b)=>a+b,0);
+        const avg = arr => arr.length ? sum(arr)/arr.length : NaN;
+        const vols = ws => dataInterface.getStat("vol",ws,arr=>arr,arr=>arr.map(e=>e[1]),sum);
+        const mins = ws => ws.map(([k,v])=> (parseLocaleDateTime(v["workoutDate"],v["workoutEndTime"])-parseLocaleDateTime(v["workoutDate"],v["workoutStartTime"]))/(1000*60));
+        const fatigues = ws => ws.map(([k,v]) => workoutFatigue(Object.keys(v["workoutExercises"]||{}))).filter(Number.isFinite);
+        const intensities = ws => ws.map(([k,v]) => workoutIntensityScore(k,v).intensity).filter(Number.isFinite);
+        const score = ws => result === "intensity" ? avg(intensities(ws)) : result === "efficiency" ? sum(vols(ws))/sum(mins(ws)) : avg(fatigues(ws));
+        const ratio = (a,b) => { const r = score(a)/score(b); return a.length && b.length && Number.isFinite(r) ? fmtNum(r) : undefined; };
+        return [ratio(currentMonthWorkouts,pastMonthWorkouts), ratio(pastMonthWorkouts,twoMonthsBeforeWorkouts)];
+    }
     if(!array.length) return;
     if (result === "rest")
     {
@@ -818,31 +828,26 @@ function findHighlight(array,result){
         }) //if (days.length===0){days.push(i)} else if (e===true && days[days.length-1]===i-1){days.push(i)} else days.pop()
         return temp.deload.flat().length > 3 ? temp.deload.flat().length : 0;
     }
-    if (result === "intensity" || result === "efficiency" ){
-        let twoMonthsBeforeVols = dataInterface.getStat("vol",twoMonthsBeforeWorkouts,arr=>arr,arr=>arr.map(e=>e[1]));
-        let volumesPast = dataInterface.getStat("vol",pastMonthWorkouts,arr=>arr,arr=>arr.map(e=>e[1])) ;
-        let volumesNow = dataInterface.getStat("vol",currentMonthWorkouts,arr=>arr,arr=>arr.map(e=>e[1]));
-
-        let twoMonthsBeforedurations = twoMonthsBeforeWorkouts.map(([k,v],i)=> (parseLocaleDateTime(v["workoutDate"],v["workoutEndTime"])-parseLocaleDateTime(v["workoutDate"],v["workoutStartTime"]))/(1000*60));
-        let durationsPast = pastMonthWorkouts.map(([k,v],i)=> (parseLocaleDateTime(v["workoutDate"],v["workoutEndTime"])-parseLocaleDateTime(v["workoutDate"],v["workoutStartTime"]))/(1000*60));
-        let durationsNow = currentMonthWorkouts.map(([k,v],i)=> (parseLocaleDateTime(v["workoutDate"],v["workoutEndTime"])-parseLocaleDateTime(v["workoutDate"],v["workoutStartTime"]))/(1000*60));
-        let res;
-        if (result === "intensity"){
-            res = [(volumesNow.reduce((a,b)=>a+b)/volumesNow.length)/(volumesPast.reduce((a,b)=>a+b)/volumesPast.length), (volumesPast.reduce((a,b)=>a+b)/volumesPast.length)/(twoMonthsBeforeVols.reduce((a,b)=>a+b)/twoMonthsBeforeVols.length)]
-            return res.map(e => fmtNum(e));
-        }
-        else{
-            res = [(volumesNow.reduce((a,b)=>a+b)/durationsNow.reduce((a,b)=>a+b))/(volumesPast.reduce((a,b)=>a+b)/durationsPast.reduce((a,b)=>a+b)), (volumesPast.reduce((a,b)=>a+b)/durationsPast.reduce((a,b)=>a+b))/(twoMonthsBeforeVols.reduce((a,b)=>a+b)/twoMonthsBeforedurations.reduce((a,b)=>a+b))]
-            return res.map(e => fmtNum(e));
-        }
+    if (result === "prs"){
+        // Lifts whose top weight this month beats every earlier month's; a first-ever lift isn't a PR.
+        // Calisthenics are left out, as in Max 3.
+        const db = exerciseDB();
+        const maxes = ws => Object.fromEntries(dataInterface.getStat("weight",ws,arr=>Math.max(...arr),arr=>arr,arr=>arr).flat().unique(Math.max).filter(([k]) => !db[k]?.categories?.includes("calisthenics")));
+        const count = month => {
+            if (!month.length) return undefined;
+            const start = parseWorkoutKey(month[0][0]);
+            const monthStart = new Date(start.getFullYear(), start.getMonth(), 1);
+            const now = maxes(month), earlier = maxes([...dataInterface].filter(([k]) => parseWorkoutKey(k) < monthStart));
+            return Object.keys(now).filter(k => k in earlier && now[k]*1 > earlier[k]*1).length;
+        };
+        return [count(currentMonthWorkouts), count(pastMonthWorkouts)];
     }
-     
     if (result === "bestlifts"||result === "worstlifts" ){
         let liftLoadPairArrayPrev = dataInterface.getStat("weight",pastMonthWorkouts,arr=>Math.max(...arr),arr=>arr.map(e=>e),arr=>arr).flat().unique((a,b)=> a.toString()+" "+b.toString()).flatMap(arr => {let temp = typeof arr[1] === "string" ? arr[1].split(" ") : arr[1]; return temp.length ? [[arr[0], temp[temp.length-1]*1-temp[0]*1]] : []}) ; 
         let liftLoadPairArrayNow = dataInterface.getStat("weight",currentMonthWorkouts,arr=>Math.max(...arr),arr=>arr.map(e=>e),arr=>arr).flat().unique((a,b)=> a.toString()+" "+b.toString()).flatMap(arr => {let temp = typeof arr[1] === "string" ? arr[1].split(" ") : arr[1]; return temp.length ? [[arr[0], temp[temp.length-1]*1-temp[0]*1]] : []}) ;
         if(result === "bestlifts"){
-            let top3Now = liftLoadPairArrayNow.sort((a,b)=> b[1]-a[1]).filter((a,b)=>b>0).slice(0,3).map(arr=>arr[0].capitalizeAllFirst("_")).join("\n")|| "Plateau" ;
-            let top2Prev = liftLoadPairArrayPrev.sort((a,b)=> b[1]-a[1]).filter((a,b)=>b>0).slice(0,2).map(arr=>arr[0].capitalizeAllFirst("_")).join("\n") || "Plateau" ;
+            let top3Now = liftLoadPairArrayNow.sort((a,b)=> b[1]-a[1]).filter(([,gain])=>gain>0).slice(0,3).map(arr=>arr[0].capitalizeAllFirst("_")).join("\n")|| "Plateau" ;
+            let top2Prev = liftLoadPairArrayPrev.sort((a,b)=> b[1]-a[1]).filter(([,gain])=>gain>0).slice(0,2).map(arr=>arr[0].capitalizeAllFirst("_")).join("\n") || "Plateau" ;
             return [top3Now,top2Prev];
         }
         if(result === "worstlifts"){
@@ -866,8 +871,11 @@ function findHighlight(array,result){
         }
     }
     if(result === "maxthree"){
-        let top3PairArrayNow = dataInterface.getStat("weight",currentMonthWorkouts,arr=>Math.max(...arr),arr=>arr.map(e=>e),arr=>arr).flat().unique(Math.max).sort((a,b)=> b[1]-a[1])
-        let top3PairArrayPrev = dataInterface.getStat("weight",pastMonthWorkouts,arr=>Math.max(...arr),arr=>arr.map(e=>e),arr=>arr).flat().unique(Math.max).sort((a,b)=> b[1]-a[1]);
+        // Calisthenics are left out: their logged weight is a share of bodyweight, not a load.
+        const db = exerciseDB();
+        const loaded = ([k]) => !db[k]?.categories?.includes("calisthenics");
+        let top3PairArrayNow = dataInterface.getStat("weight",currentMonthWorkouts,arr=>Math.max(...arr),arr=>arr.map(e=>e),arr=>arr).flat().unique(Math.max).filter(loaded).sort((a,b)=> b[1]-a[1])
+        let top3PairArrayPrev = dataInterface.getStat("weight",pastMonthWorkouts,arr=>Math.max(...arr),arr=>arr.map(e=>e),arr=>arr).flat().unique(Math.max).filter(loaded).sort((a,b)=> b[1]-a[1]);
         let top3Now = top3PairArrayNow.slice(0,3).map(arr=>arr[0].capitalizeAllFirst("_")).join("\n");
         let top2Prev = top3PairArrayPrev.slice(0,2).map(arr=>arr[0].capitalizeAllFirst("_")).join("\n");
         return [top3Now,top2Prev];
@@ -876,9 +884,13 @@ function findHighlight(array,result){
 }
 
 function calcRZ(){
-    if (date.getMonth() !== new Date(date-24*60*60*1000).getMonth()){ 
+    // Resets on the first visit of a new month (was only if opened on the 1st) and keeps last month's count.
+    const month = `${date.getFullYear()}-${date.getMonth()+1}`;
+    if (localStorage.rzMonth && localStorage.rzMonth !== month){
+        localStorage.rzPrev = localStorage?.rz ? JSON.parse(localStorage.rz).length : 0;
         localStorage.rz = JSON.stringify([]);
     }
+    localStorage.rzMonth = month;
     let rzArray = localStorage?.rz ? JSON.parse(localStorage?.rz) : [] ; 
     let rzObject = Object.fromEntries(rzArray);
     [...nameMap].filter(arr => arr[1] >= 100).forEach(([k,v]) => { 

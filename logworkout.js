@@ -120,6 +120,8 @@ chooseProgram.addEventListener ("change", handleChoiceChange);
 programDisplay.addEventListener("focus", handleCustomChoice);
 programDisplay.addEventListener("keydown", (e)=>{if(e.key==="Enter") {e.preventDefault();}});
 dateElements[0].addEventListener("change", updateSystemicFatigueAvailability);
+// Only a slider the user actually moved counts as a rating.
+document.getElementById("systemicfatigue").addEventListener("input", (e) => e.target.dataset.rated = "1");
 
 // document.addEventListener ("change", captureChange);
 
@@ -262,7 +264,9 @@ async function saveWorkoutFunction(event) {
     // the user genuinely doesn't know it yet. Only a backlogged entry (date
     // !== today, slider enabled by updateSystemicFatigueAvailability)
     // captures a real value here.
-    const workoutSystemicFatigue = document.getElementById("systemicfatigue").disabled ? "" : document.getElementById("systemicfatigue").value;
+    // A backlogged entry left untouched stays "" (not rated) instead of saving the default 0.
+    const systemicFatigueEl = document.getElementById("systemicfatigue");
+    const workoutSystemicFatigue = systemicFatigueEl.disabled || !systemicFatigueEl.dataset.rated ? "" : systemicFatigueEl.value;
     const workoutUnit = finalLog.unit;
     delete finalLog.start; delete finalLog.end; delete finalLog.unit;
     const workoutExercises = finalLog;
@@ -308,7 +312,7 @@ function updateSystemicFatigueAvailability(){
     const systemicFatigue = document.getElementById("systemicfatigue");
     const isToday = new Date(dateElements[0].value).toDateString() === new Date().toDateString();
     systemicFatigue.disabled = isToday;
-    if (isToday) systemicFatigue.value = 0;
+    if (isToday) { systemicFatigue.value = 0; delete systemicFatigue.dataset.rated; }
 }
 
 function updateTimeRecord(){

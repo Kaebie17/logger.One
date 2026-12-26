@@ -13,7 +13,7 @@
 // pushes an update out -- browsers only re-check this script's own bytes
 // for changes, they don't know when styles.css or exercisesDB.js changed
 // unless this version string changes too.
-const CACHE_NAME = "logger-one-v5.2";
+const CACHE_NAME = "logger-one-v5.3";
 
 const PRECACHE_URLS = [
   "index.html", "exercises.html", "exercisedetails.html", "history.html",
@@ -28,7 +28,14 @@ const PRECACHE_URLS = [
 
   "media/icons/icon180.png", "media/icons/icon192.png",
   "media/icons/icon512.png", "media/icons/icons8-excel-50.png",
+  "media/images/default_img.png",
+
+  // Loaded by svgcode.js for the muscle figure on home, soreness and details.
+  "media/muscularman/frontsvg.js", "media/muscularman/backsvg.js",
 ];
+
+// The Anton font: its stylesheet and font files are cached like app files.
+const FONT_ORIGINS = ["https://fonts.googleapis.com", "https://fonts.gstatic.com"];
 
 self.addEventListener("install", (event) => {
   // NOT calling skipWaiting() here on purpose. A worker that finishes
@@ -36,8 +43,11 @@ self.addEventListener("install", (event) => {
   // "waiting" rather than taking over immediately -- that's what functions.js
   // watches for to show the "update available" banner. Activating instantly
   // would swap the app out from under a page mid-use with no warning.
+  // cache: "reload" skips GitHub Pages' 10-minute HTTP cache, so a new
+  // version always precaches the files just deployed, not stale copies.
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS))
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.addAll(PRECACHE_URLS.map((url) => new Request(url, { cache: "reload" }))))
   );
 });
 
@@ -62,70 +72,39 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// The app shell (every page navigation, plus its own .html/.js/.css files)
-// is NETWORK-FIRST: always try the live network when online, only falling
-// back to the cache when the fetch genuinely fails (offline). Cache-first
-// (the old strategy, kept below for everything else) is why normal Safari
-// could keep serving old app code while Private Browsing -- which never
-// carries forward an old service worker/cache state -- always saw the
-// current deploy: cache-first PREFERS the cache whenever one exists,
-// regardless of whether the network has something newer, so an
-// already-cached device had no reason to ever check. Network-first closes
-// that gap directly: a normal page load now behaves the same as Private
-// Browsing's "always ask the network first" for the code that actually
-// matters, while still keeping the app usable offline as a fallback, which
-// remains this cache's real job.
-function isAppShellRequest(request) {
-  if (request.mode === "navigate") return true;
-  const { pathname, origin } = new URL(request.url);
-  return origin === location.origin && /\.(html|js|css)$/.test(pathname);
-}
-
+// CACHE-FIRST for everything this app loads. It used to be network-first for
+// pages/scripts/styles, which made every file wait on a round trip to GitHub
+// Pages (~0.4 s each, in a chain of 5 on the home page) even when cached.
+// Staying current is the version's job instead: each release bumps
+// CACHE_NAME, so the browser installs this worker anew, which precaches that
+// release's files fresh (above), waits, and shows the update banner; tapping
+// it activates it, deletes the old cache, and reloads onto the new files.
+// Everything one page runs therefore always comes from a single release.
 self.addEventListener("fetch", (event) => {
-  if (event.request.method !== "GET") return;
+  const request = event.request;
+  if (request.method !== "GET") return;
   // Video seeks send Range requests; iOS won't play a full cached 200 back, so let the network handle them.
-  if (event.request.headers.has("range")) return;
+  if (request.headers.has("range")) return;
+  const { origin } = new URL(request.url);
+  // Other sites (the AI relay etc.) go straight to the network as normal.
+  if (origin !== location.origin && !FONT_ORIGINS.includes(origin)) return;
 
-  if (isAppShellRequest(event.request)) {
-    event.respondWith(
-      // no-cache = revalidate with the server (cheap 304 via ETag) instead of
-      // trusting GitHub Pages' max-age=600, which let a fresh functions.js
-      // run against a stale settings.js for up to 10 minutes after a deploy.
-      fetch(event.request, { cache: "no-cache" }).then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-        }
-        return response;
-      }).catch(() =>
-        caches.match(event.request).then((cached) => {
-          if (cached) return cached;
-          // Offline, never cached, and (for a page navigation specifically)
-          // not the exact URL this cache was keyed on -- fall back to
-          // index.html rather than a bare browser error.
-          if (event.request.mode === "navigate") return caches.match("index.html");
-          return Response.error();
-        })
-      )
-    );
-    return;
-  }
-
-  // Everything else (icons, exercise images/videos) -- cache-first, as
-  // before. These rarely change and instant-load matters more than
-  // freshness here; still opportunistically cached the first time they're
-  // fetched successfully so they're available offline afterward.
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-
-      return fetch(event.request).then((response) => {
-        if (response.ok && new URL(event.request.url).origin === location.origin) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-        }
-        return response;
-      }).catch(() => Response.error());
-    })
-  );
+  event.respondWith((async () => {
+    // A page opened with ?query (e.g. exercises.html?new=true) is the same cached page.
+    const cached = await caches.match(request, { ignoreSearch: request.mode === "navigate" });
+    if (cached) return cached;
+    try {
+      const response = await fetch(request);
+      // Not precached (exercise images, a fresh font file, ...): keep a copy for next time and offline.
+      if (response.ok) {
+        const copy = response.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+      }
+      return response;
+    } catch {
+      // Offline and never cached: a page falls back to the home page rather than a browser error.
+      if (request.mode === "navigate") return (await caches.match("index.html")) || Response.error();
+      return Response.error();
+    }
+  })());
 });

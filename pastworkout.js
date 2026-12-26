@@ -65,7 +65,7 @@ const extractData = () => {
   exerciseDataValues.filter(([k,v])=>k==="targets").flatMap(([k,v])=> v ).forEach(v => !ar.includes(v)? ar.push(v) : "") ;
   const duration = (parseLocaleDateTime(date, finalLog[key]["workoutEndTime"]) - parseLocaleDateTime(date, finalLog[key]["workoutStartTime"]))/(60*1000);
   const intensity = finalLog[key]["workoutIntensity"];
-  const fatigue = Object.keys(exerciseData).map(e => exerciseDB()[e]["fatigue"]).reduce((a,b) => a+b);
+  const fatigue = workoutFatigue(Object.keys(exerciseData)) || "-";
   const targets = ar.join(", ");
   // Was summing setnum0..N's VALUES (0+1+2+3=6 for a 4-set exercise,
   // not the 4 it should be) -- a plain count of the entries is what

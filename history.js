@@ -98,7 +98,7 @@ function extractData(object){
   const duration = (parseLocaleDateTime(logEntry[date]["workoutDate"], logEntry[date]["workoutEndTime"]) - parseLocaleDateTime(logEntry[date]["workoutDate"], logEntry[date]["workoutStartTime"]))/(60*1000);
   const exerciseData = logEntry[date]["workoutExercises"];
   const intensityValue = logEntry[date]["workoutIntensity"];
-  const fatigueValue = Object.keys(exerciseData).map(e => exerciseDB()[e]["fatigue"]).reduce((a,b) => a+b);
+  const fatigueValue = workoutFatigue(Object.keys(exerciseData)) || "-";
   delete exerciseData.date;
   delete exerciseData.time;
   const exerciseDataValues = Object.values(exerciseData).flat();

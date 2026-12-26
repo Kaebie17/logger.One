@@ -281,6 +281,10 @@ if ("serviceWorker" in navigator) {
       // again here in case register()'s own implicit check was the one
       // that got a stale response.
       reg.update().catch(() => {});
+      // A PWA resumed from the background doesn't fire "load" again -- check for a new version then too.
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") reg.update().catch(() => {});
+      });
 
       // A newer worker already finished installing before this page even
       // opened (e.g. it updated in a tab that was open in the background).
@@ -312,7 +316,19 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-const sortByDate = Intl.Collator(undefined,{numeric:true}).compare;
+// Workout keys ("12/8/2026 08:41 PM") in date order. A text sort reads month, then day,
+// then year, so "1/3/2027" landed before "9/21/2026". Keys that aren't dates keep text order.
+const keyCollator = Intl.Collator(undefined,{numeric:true}).compare;
+const keyTimes = new Map();
+const keyTime = k => { if (!keyTimes.has(k)) keyTimes.set(k, parseWorkoutKey(k).getTime()); return keyTimes.get(k); };
+const sortByDate = (a,b) => (keyTime(a) - keyTime(b)) || keyCollator(a,b);
+
+// A workout's fatigue: the average of its exercises' DB fatigue ratings (0-10). NaN if none are known.
+function workoutFatigue(exerciseKeys){
+    const db = exerciseDB();
+    const ratings = exerciseKeys.map(k => parseFloat(db[k]?.fatigue)).filter(Number.isFinite);
+    return ratings.length ? ratings.reduce((a,b)=>a+b,0)/ratings.length : NaN;
+}
 
 // Pure weight/volume math, shared by exercises.js's getStats (the full
 // exercise editor, DOM-driven) and index.js's template quick-log popup
@@ -353,6 +369,89 @@ function computeIsometricVolume(setWeights, setReps, setTUTs, setEfforts, repMul
         return sum + (w*weightMultiple*repEquivalent + equipmentWt);
     }, 0);
     return { totalWeight, totalVol };
+}
+
+// Same equipment/settings lookup exercises.js's getStats does (line ~611),
+// just against exerciseDB()'s own equipment array instead of a DOM
+// element's id, since there's no DOM here to read from.
+function getEquipmentWeight(exerciseKey){
+    const equipment = exerciseDB()[exerciseKey]?.["equipment"] || [];
+    const savedSettingsFallback = '{"bweight":"0 kgs","dweight":"0 kgs"}';
+    const settings = JSON.parse(localStorage.savedSettings || savedSettingsFallback);
+    if (equipment.includes("barbell")) return parseFloat(settings.bweight?.split(" ")[0]) || 0;
+    if (equipment.includes("dumbbell")) return parseFloat(settings.dweight?.split(" ")[0]) || 0;
+    return 0;
+}
+
+// ---- Set intensity ----
+// Each working set scores 0-10: Effort × (0.5 + 0.5 × Load) × 10, where
+// Load = set weight ÷ estimated max (capped at 1) and Effort = (10 − RIR) ÷ 10.
+// Rest-pause / partial rows join the set before them (one set, RIR 0); warmups are skipped.
+// Estimated max = best weight × (1 + (reps + RIR) / 30) from earlier workouts, using each
+// set's own reps only (rest-pause reps don't inflate it); with no history, that day's best.
+// Blank RIR: Load × 10. No weight history (bodyweight-only): Effort × 10.
+// Isometric: holds × seconds ÷ 3 stand in for reps; Hard / Moderate / Easy = RIR 0 / 2 / 4.
+const ISO_EFFORT_RIR = {2: 0, 4: 2, 6: 4};
+function rirNumber(raw, isometric){
+    if (isometric) return ISO_EFFORT_RIR[parseFloat(raw)] ?? NaN;
+    if (raw === "-") return 0; // "-" is the stored RIR 0
+    const n = parseFloat(raw);
+    return Number.isFinite(n) ? n : NaN;
+}
+function workingSets(tuples, exerciseKey){
+    const get = key => tuples.find(([k]) => k === key)?.[1];
+    const isometric = exerciseDB()[exerciseKey]?.type === "isometric";
+    const wtMultiple = parseFloat(get("wtMultiple")) || 1;
+    const equipmentWt = getEquipmentWeight(exerciseKey);
+    const sets = [];
+    tuples.filter(([k]) => /^setnum\d+$/.test(k)).map(([k]) => Number(k.slice(6))).sort((a,b) => a-b).forEach(i => {
+        const type = get(`settype${i}`);
+        if (type === "warmup" || String(get(`setnum${i}`)) === "W") return;
+        if (continuesPreviousSet(type) && sets.length) { sets[sets.length-1].rir = 0; return; }
+        const holdSeconds = isometric ? (parseFloat(get(`tut${i}`)) || 0) / ISO_SECONDS_PER_REP : 1;
+        sets.push({
+            weight: (parseFloat(get(`weight${i}`)) || 0) * wtMultiple + equipmentWt,
+            reps: (parseFloat(get(`reps${i}`)) || 0) * holdSeconds,
+            rir: rirNumber(get(`rir${i}`), isometric),
+        });
+    });
+    return sets;
+}
+const estimatedOneRepMax = s => s.weight * (1 + (s.reps + (Number.isFinite(s.rir) ? s.rir : 0)) / 30);
+function setIntensity(s, max){
+    const effort = Number.isFinite(s.rir) ? Math.max(0, Math.min(1, (10 - s.rir) / 10)) : NaN;
+    if (!(max > 0)) return effort * 10;
+    const load = Math.min(1, s.weight / max);
+    return Number.isFinite(effort) ? effort * (0.5 + 0.5 * load) * 10 : load * 10;
+}
+// Per exercise: [time, best estimated max that workout], built once per log.
+let maxHistoryCache = {log: null, byExercise: new Map()};
+function estimatedMaxBefore(exerciseKey, beforeMs){
+    if (maxHistoryCache.log !== window.workoutLogData) maxHistoryCache = {log: window.workoutLogData, byExercise: new Map()};
+    if (!maxHistoryCache.byExercise.has(exerciseKey)){
+        maxHistoryCache.byExercise.set(exerciseKey, (window.workoutLogData || []).flatMap(([key, entry]) => {
+            const tuples = entry.workoutExercises?.[exerciseKey];
+            return Array.isArray(tuples) ? [[parseWorkoutKey(key).getTime(), Math.max(0, ...workingSets(tuples, exerciseKey).map(estimatedOneRepMax))]] : [];
+        }));
+    }
+    return Math.max(0, ...maxHistoryCache.byExercise.get(exerciseKey).filter(([t]) => t < beforeMs).map(([, m]) => m));
+}
+// A workout's intensity (average of its working sets' scores) and hard sets (RIR 0-1).
+function workoutIntensityScore(key, entry){
+    const t = parseWorkoutKey(key).getTime();
+    const scores = [];
+    let hardSets = 0;
+    Object.entries(entry.workoutExercises || {}).forEach(([exerciseKey, tuples]) => {
+        if (!Array.isArray(tuples)) return;
+        const sets = workingSets(tuples, exerciseKey);
+        const max = estimatedMaxBefore(exerciseKey, t) || Math.max(0, ...sets.map(estimatedOneRepMax));
+        sets.forEach(s => {
+            const score = setIntensity(s, max);
+            if (Number.isFinite(score)) scores.push(score);
+            if (s.rir <= 1) hardSets++;
+        });
+    });
+    return {intensity: scores.length ? scores.reduce((a,b) => a+b, 0) / scores.length : NaN, hardSets};
 }
 
 // Multi-state bodyweight-toggle fractions (exercises.js's bodyweight()) --
@@ -827,7 +926,7 @@ class DataInterface extends Object{
         return this.at(n)[key];
     }
     toArray(){
-        return Object.entries(this).sort(sortByDate);
+        return Object.entries(this).sort(([a],[b]) => sortByDate(a,b));
     }
     toKeys(){
         return Object.keys(this).sort(sortByDate)
@@ -848,17 +947,14 @@ class DataInterface extends Object{
         e = e!==-1 ? e : end;
         return [...this].slice(s,e+1);
     }
+    // monthnum is 1-12; 0 and below wrap into the previous year (0 = last December).
+    // Filters by parsed date -- the keys sort as text, so "1/3/2027" lands before "9/21/2026".
     byMonth(monthnum,year = new Date().getFullYear()){
-        // debugger
-        if (monthnum>12 || monthnum<0) return [];
-        let s = this.toKeys().findIndex(k => parseWorkoutKey(k).getMonth() === monthnum-1 && parseWorkoutKey(k).getFullYear() === year)  ;
-        // findIndex returns -1 when no workout falls in this month/year --
-        // without this guard, slice(-1) below reads as "last element of the
-        // whole array" instead of "nothing found", silently pulling in the
-        // most recent workout from a different month.
-        if (s < 0) return [];
-        let e = this.toKeys().findIndex(k => parseWorkoutKey(k).getMonth() === monthnum && parseWorkoutKey(k).getFullYear() === year) ;
-        return e < 0 ? [...this].slice(s) : [...this].slice(s,e);
+        const first = new Date(year, monthnum-1, 1);
+        return [...this].filter(([k]) => {
+            const d = parseWorkoutKey(k);
+            return d.getMonth() === first.getMonth() && d.getFullYear() === first.getFullYear();
+        });
     }
     byExercise(exercise){
         let res = []
@@ -1240,7 +1336,8 @@ function idbReplaceAll(db, storeName, records){
 // expects from JSON.parse(localStorage.workoutLogObject).
 async function loadWorkoutLog(db){
     const rows = await idbGetAll(db, "workouts");
-    return rows.map(({key, ...value}) => [key, value]);
+    // IndexedDB returns keys in text order; every page gets them oldest first.
+    return rows.map(({key, ...value}) => [key, value]).sort(([a],[b]) => sortByDate(a,b));
 }
 
 // Reconstructs the exact {name: data} shape every page already expects
@@ -1554,7 +1651,7 @@ function checkLastWorkoutSystemicFatigue(){
     const log = window.workoutLogData || [];
     if (!log.length) return;
     const [key, entry] = log.slice().sort((a,b) => parseWorkoutKey(a[0]) - parseWorkoutKey(b[0])).at(-1);
-    if (entry.workoutSystemicFatigue !== "") return; // already rated
+    if (entry.workoutSystemicFatigue !== "" && entry.workoutSystemicFatigue != null) return; // already rated
     // entry.workoutDate was written with plain toLocaleDateString() (see
     // logworkout.js), whose slash order depends on the runtime's locale --
     // re-parsing that string with new Date() always assumes US month/day
@@ -1586,6 +1683,8 @@ function showSystemicFatiguePrompt(key, entry, log){
         dialog.remove();
     });
     dialog.append(label, input, saveBtn);
+    // Dismissed with back/Esc: remove it so the next check can ask again.
+    dialog.addEventListener("close", () => dialog.remove());
     document.body.append(dialog);
     dialog.showModal();
 }
@@ -2114,7 +2213,8 @@ async function initApp(){
         // Set-type conversion applied in memory only on this path (no DB to
         // persist it to) -- same reasoning as the soreness normalization below.
         window.workoutLogData = (localStorage?.workoutLogObject ? JSON.parse(localStorage.workoutLogObject) : [])
-            .map(([key, value]) => [key, needsSetTypeMigration(value.workoutExercises) ? {...value, workoutExercises: migrateSetTypesInExercises(value.workoutExercises)} : value]);
+            .map(([key, value]) => [key, needsSetTypeMigration(value.workoutExercises) ? {...value, workoutExercises: migrateSetTypesInExercises(value.workoutExercises)} : value])
+            .sort(([a],[b]) => sortByDate(a,b));
         window.templatesData = Object.fromEntries(Object.entries(localStorage?.templates ? JSON.parse(localStorage.templates) : {})
             .map(([name, data]) => [name, needsSetTypeMigration(data) ? migrateSetTypesInExercises(data) : data]));
         // This path bypasses loadMuscleSoreness/migrateMuscleSorenessTimestamps
@@ -2134,6 +2234,15 @@ async function initApp(){
     }
 }
 initApp();
+
+// A PWA brought back from the background, or a page restored by back/forward,
+// doesn't reload -- so check again then, on a fresh read of the log.
+async function recheckSystemicFatigue(){
+    if (dbAvailable && dbInstance) window.workoutLogData = await loadWorkoutLog(dbInstance);
+    checkLastWorkoutSystemicFatigue();
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") recheckSystemicFatigue(); });
+window.addEventListener("pageshow", (e) => { if (e.persisted) recheckSystemicFatigue(); });
 
 // Modals (<dialog>) while the on-screen keyboard is open: keeps every open
 // dialog inside the visible area above the keyboard. Purely additive -- it

@@ -164,8 +164,9 @@ function extractStats(filterStr,f,{targetdates}){
     targetdates.forEach( dt => {
         // Exact date match on the key's date half -- d.includes(dt) also
         // matched "11/2/2026 ..." when looking for "1/2/2026".
-        let workoutOnDt = [pastWorkoutsArray.find(([d,v]) => d.split(" ")[0] === dt)]; // will find the first workout of the day, any subsequent workouts on the same day would be missed.
-        if(!workoutOnDt[0]){result[dt] = {}; return;}
+        // Every workout on the day, so a second session isn't dropped.
+        let workoutOnDt = pastWorkoutsArray.filter(([d]) => d.split(" ")[0] === dt);
+        if(!workoutOnDt.length){result[dt] = {}; return;}
         workoutOnDt.forEach(([d,{workoutName, workoutDate, workoutStartTime, workoutExercises,...o}]) =>{
             if (d.includes(dt) && (targetprogram === "" || workoutName === targetprogram) && (targetexercise === "" || Object.keys(workoutExercises).includes(targetexercise))){
                 const date = workoutDate, time = workoutStartTime ;
@@ -175,8 +176,10 @@ function extractStats(filterStr,f,{targetdates}){
                         if (arr[0][1].includes(targetpart)){
                             let i =  arr[0][1].findIndex(e => e === targetpart);
                             let statIndex = arr.findIndex(([k,v])=> k===filterStr[0]||k.includes(filterStr[0]));
-                            volMultiplier(i,arr,statIndex,1) ;
-                            return [[name,arr]]
+                            // Scale a copy -- scaling the stored tuples shrank them again on every redraw.
+                            const scaled = arr.map(t => [...t]);
+                            if (statIndex >= 0) volMultiplier(i,scaled,statIndex,1) ;
+                            return [[name,scaled]]
                         } 
                         else {
                             return []
@@ -186,11 +189,11 @@ function extractStats(filterStr,f,{targetdates}){
                         exercises = Object.fromEntries(exercises);
                     }
                     else{
-                      result[dt] = {}; 
-                      return;  
+                      result[dt] = result[dt] || {};
+                      return;
                     }
                 }
-                result[date] = {};
+                result[date] = result[date] || {};
                 Object.entries(exercises).map(([e,v])=> {
                     let valObj = {};
                     let valuesArr = [v.find(([k,v])=> k===filterStr[0]||k.includes(filterStr[0]))] //v.filter(([k,v])=> filterStr.some(str => k === str)||filterStr.some(str => k.includes(str)));
@@ -203,11 +206,12 @@ function extractStats(filterStr,f,{targetdates}){
                     })
 
                     filterStr.forEach(k => valObj[k.match(/[^\d]+/)[0]] = f.call(this,valObj[k.match(/[^\d]+/)[0]]));
-                    result[date][e] = valObj ;
+                    // Same exercise in two sessions that day: keep both.
+                    result[date][result[date][e] ? `${e} ${time}` : e] = valObj ;
                 }) ;
             }
             else{
-                result[dt] = {}
+                result[dt] = result[dt] || {}
             }
             }) 
     })
@@ -234,7 +238,8 @@ function groupData(arr,days,f){
 // database found" redirect further down ever got a chance to run, since
 // getDateRange(7) is called unconditionally at the top of this file.
 function defaultRangeAnchor(){
-    return pastWorkoutsArray.length ? parseLocaleDate(pastWorkoutsArray[0][0].split(" ")[0]) : new Date();
+    // Earliest real date, not whichever key happens to come first.
+    return pastWorkoutsArray.length ? new Date(Math.min(...pastWorkoutsArray.map(([k]) => parseLocaleDate(k.split(" ")[0])))) : new Date();
 }
 function getDateRange(groupBy=1,today = new Date(),firstday=new Date(defaultRangeAnchor() - defaultRangeAnchor().getDay()*24*60*60*1000)){
     const dates =  [];

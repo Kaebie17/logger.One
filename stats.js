@@ -31,7 +31,7 @@ function home() {
   redirectHome.removeEventListener("click", home);
 }
 
-const pastWorkoutsObject = (window.workoutLogData||[]).sort(([k1,v1],[k2,v2])=> new Date(k1)-new Date(k2));
+const pastWorkoutsObject = (window.workoutLogData||[]).sort(([k1],[k2])=> sortByDate(k1,k2));
 let d = new DataInterface();
 d.new(Object.fromEntries(pastWorkoutsObject));
 
@@ -64,23 +64,30 @@ const getStat = ({stat,factor=1,r=((a,b) => (a*1||0)+(b*1||0)),e=1,s=0,res=""}) 
   )
   if (!res){
     let sum = [...partsMap.values()].reduce((a,b)=>a+b)
-    return [...partsMap].map(([k,v])=>[k,Math.round((v/sum)*100)])
+    return [...partsMap].map(([k,v])=>[k,Math.round((v/sum)*1000)/10])
   }
   else{
     return [...partsMap].map(([k,v])=>[k,Math.round(v)]);
   }
 }
 
+// Counts every mover, weighted by position as soreness does (65/25/5/3/2%).
+const MOVER_SHARES = [0.65,0.25,0.05,0.03,0.02];
+const getWeightedStat = (stat) => {
+  partsMap = new Map();
+  const res = MOVER_SHARES.map((share,i) => getStat({stat,factor:share,e:i+1,s:i})).pop();
+  partsMap = new Map();
+  return res;
+}
+
+const labelStatArrVolTotal = getWeightedStat("vol");
 const labelStatArrVol = getStat({stat:"vol",factor:0.65});
 partsMap = new Map();
 const labelStatArrVolSec = getStat({stat:"vol",factor:0.25,e:2,s:1});
 partsMap = new Map();
-const labelStatArrReps = getStat({stat:"repCount"});
-partsMap = new Map();
-const labelStatArrSets = getStat({stat:"setCount"});
-partsMap = new Map();
-const labelStatArrLoad = getStat({stat:"load"});
-partsMap = new Map();
+const labelStatArrReps = getWeightedStat("repCount");
+const labelStatArrSets = getWeightedStat("setCount");
+const labelStatArrLoad = getWeightedStat("load");
 // (a,b)=>(a+b)/2 as a .reduce() callback is NOT a mean -- it's a pairwise
 // running halving, so later array elements are weighted more than earlier
 // ones (e.g. reduce([10,20,30]) gives 22.5, not the true mean of 20). Using
@@ -129,6 +136,7 @@ const labelStatArrIntensity = Object.entries(partsObject).map(([part,groups]) =>
 partsMap = new Map();
 
 svgloader.addEventListener("load",()=>{
+  statsWebGraph(container,labelStatArrVolTotal.sort((a,b) => b[1]-a[1]),"Total Volume Distribution");
   statsWebGraph(container,labelStatArrVol.sort((a,b) => b[1]-a[1]),"Primary Volume Distribution");
   statsWebGraph(container,labelStatArrVolSec.sort((a,b) => b[1]-a[1]),"Secondary Volume Distribution");
   statsWebGraph(container,labelStatArrReps.sort((a,b) => b[1]-a[1]),"Rep Distribution");
