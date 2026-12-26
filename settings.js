@@ -359,6 +359,37 @@ document.getElementById("recalcrun").addEventListener("click", async () => {
   alert(replayed ? `Soreness recalculated from ${replayed} workout${replayed === 1 ? "" : "s"}.` : "No workouts in that range -- nothing to recalculate.");
 });
 
+// Update App: installs a newer version right away if there is one, otherwise
+// re-downloads this version's files (sw.js's REFRESH_FILES), then reloads.
+// Workout data lives in IndexedDB/localStorage, which this never touches.
+const updateAppBtn = document.getElementById("updateappbtn");
+updateAppBtn.addEventListener("click", async () => {
+  const reg = await navigator.serviceWorker?.getRegistration();
+  if (!reg || !navigator.serviceWorker.controller){ location.reload(); return; }
+  updateAppBtn.disabled = true;
+  updateAppBtn.textContent = "Updating…";
+  const fail = () => {
+    alert("Couldn't update -- check your connection and try again.");
+    updateAppBtn.disabled = false;
+    updateAppBtn.textContent = "Update App";
+  };
+  try { await reg.update(); } catch { return fail(); }
+  const incoming = reg.waiting || reg.installing;
+  if (incoming){
+    // A newer version: once installed, take over (functions.js reloads on controllerchange).
+    const takeOver = () => incoming.postMessage("SKIP_WAITING");
+    if (incoming.state === "installed") return takeOver();
+    incoming.addEventListener("statechange", () => {
+      if (incoming.state === "installed") takeOver();
+      if (incoming.state === "redundant") fail();
+    });
+    return;
+  }
+  const channel = new MessageChannel();
+  channel.port1.onmessage = (e) => e.data === "done" ? location.reload() : fail();
+  navigator.serviceWorker.controller.postMessage("REFRESH_FILES", [channel.port2]);
+});
+
 // --- AI-generated exercises ------------------------------------------
 // ensureAIConfig/generateExercisesWithAI (functions.js) do the actual
 // config-collection and network call; this just drives the two-step UI

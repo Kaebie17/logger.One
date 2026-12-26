@@ -13,7 +13,7 @@
 // pushes an update out -- browsers only re-check this script's own bytes
 // for changes, they don't know when styles.css or exercisesDB.js changed
 // unless this version string changes too.
-const CACHE_NAME = "logger-one-v6.0";
+const CACHE_NAME = "logger-one-v6.1";
 
 const PRECACHE_URLS = [
   "index.html", "exercises.html", "exercisedetails.html", "history.html",
@@ -43,19 +43,34 @@ self.addEventListener("install", (event) => {
   // "waiting" rather than taking over immediately -- that's what functions.js
   // watches for to show the "update available" banner. Activating instantly
   // would swap the app out from under a page mid-use with no warning.
-  // Each file is fetched as "file?v=<CACHE_NAME>" -- an address no browser or
-  // CDN cache has seen, so it can't hand back last release's copy (cache:
-  // "reload" alone didn't stop GitHub's CDN serving one for up to 10 min
-  // after a push) -- and stored under its plain name, which pages request.
-  // Any failed file fails the install, so a half-updated release never activates.
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => Promise.all(PRECACHE_URLS.map(async (url) => {
-      const response = await fetch(new Request(`${url}?v=${CACHE_NAME}`, { cache: "reload" }));
-      if (!response.ok) throw new Error(`precache ${url}: ${response.status}`);
-      await cache.put(url, response);
-    })))
-  );
+  event.waitUntil(precache(CACHE_NAME));
 });
+
+// Each file is fetched as "file?v=<tag>" -- an address no browser or CDN
+// cache has seen, so it can't hand back last release's copy (cache: "reload"
+// alone didn't stop GitHub's CDN serving one for up to 10 min after a push)
+// -- and stored under its plain name, which pages request. Everything is
+// downloaded before anything is stored, so a failed file changes nothing
+// (and fails the install, so a half-updated release never activates).
+async function precache(tag){
+  const responses = await Promise.all(PRECACHE_URLS.map(async (url) => {
+    const response = await fetch(new Request(`${url}?v=${tag}`, { cache: "reload" }));
+    if (!response.ok) throw new Error(`precache ${url}: ${response.status}`);
+    return response;
+  }));
+  const cache = await caches.open(CACHE_NAME);
+  await Promise.all(responses.map((response, i) => cache.put(PRECACHE_URLS[i], response)));
+  return cache;
+}
+
+// Settings' "Update App" when already on the latest version: downloads this
+// version's files again and drops other cached copies (images, font), which
+// are refetched on next use. Replies "done" or "failed".
+async function refreshFiles(){
+  const cache = await precache(`${CACHE_NAME}-${Date.now()}`);
+  const keep = new Set(PRECACHE_URLS.map((url) => new URL(url, self.location).href));
+  await Promise.all((await cache.keys()).filter((req) => !keep.has(req.url)).map((req) => cache.delete(req)));
+}
 
 // Sent by functions.js when the user taps the update banner -- only then
 // does this worker take over and the old cache get cleaned up in activate.
@@ -66,6 +81,11 @@ self.addEventListener("install", (event) => {
 self.addEventListener("message", (event) => {
   if (event.data === "SKIP_WAITING") self.skipWaiting();
   if (event.data === "GET_VERSION") event.ports[0]?.postMessage(CACHE_NAME);
+  if (event.data === "REFRESH_FILES") {
+    event.waitUntil(refreshFiles().then(
+      () => event.ports[0]?.postMessage("done"),
+      () => event.ports[0]?.postMessage("failed")));
+  }
 });
 
 self.addEventListener("activate", (event) => {
