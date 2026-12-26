@@ -13,7 +13,7 @@
 // pushes an update out -- browsers only re-check this script's own bytes
 // for changes, they don't know when styles.css or exercisesDB.js changed
 // unless this version string changes too.
-const CACHE_NAME = "logger-one-v5.3";
+const CACHE_NAME = "logger-one-v5.4";
 
 const PRECACHE_URLS = [
   "index.html", "exercises.html", "exercisedetails.html", "history.html",
@@ -43,11 +43,17 @@ self.addEventListener("install", (event) => {
   // "waiting" rather than taking over immediately -- that's what functions.js
   // watches for to show the "update available" banner. Activating instantly
   // would swap the app out from under a page mid-use with no warning.
-  // cache: "reload" skips GitHub Pages' 10-minute HTTP cache, so a new
-  // version always precaches the files just deployed, not stale copies.
+  // Each file is fetched as "file?v=<CACHE_NAME>" -- an address no browser or
+  // CDN cache has seen, so it can't hand back last release's copy (cache:
+  // "reload" alone didn't stop GitHub's CDN serving one for up to 10 min
+  // after a push) -- and stored under its plain name, which pages request.
+  // Any failed file fails the install, so a half-updated release never activates.
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      cache.addAll(PRECACHE_URLS.map((url) => new Request(url, { cache: "reload" }))))
+    caches.open(CACHE_NAME).then((cache) => Promise.all(PRECACHE_URLS.map(async (url) => {
+      const response = await fetch(new Request(`${url}?v=${CACHE_NAME}`, { cache: "reload" }));
+      if (!response.ok) throw new Error(`precache ${url}: ${response.status}`);
+      await cache.put(url, response);
+    })))
   );
 });
 
